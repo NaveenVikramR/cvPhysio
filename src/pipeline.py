@@ -63,15 +63,6 @@ CALIBRATION_STALL_FRAMES = 150  # ~a few seconds at a plausible live fps
 # REST_BAND_DEG. A wider tolerance is what makes "was it already heading
 # back into rest" an actually answerable question from rep_buffer alone.
 RESCUE_REST_BAND_DEG = 2 * REST_BAND_DEG
-# RESTING -> MOVING only after this many CONSECUTIVE visible frames
-# outside REST_BAND_DEG (docs/open_questions.md: single-frame landmark
-# jitter could start a rep on its own). The frames that build up the
-# debounce are not lost: once confirmed they become the start of the
-# rep buffer. A frame back inside the band before the count is reached
-# cancels the pending start (a blip, not a rep); an invisible frame
-# neither advances nor cancels it. 1 == no debounce (the original
-# behaviour).
-MOVE_DEBOUNCE_FRAMES = 1
 
 
 class RepDetector:
@@ -80,10 +71,7 @@ class RepDetector:
     extract_rep_features() + classifies exactly once per rep, not per frame.
     """
 
-    def __init__(self, move_debounce_frames: int | None = None):
-        self.move_debounce_frames = MOVE_DEBOUNCE_FRAMES if move_debounce_frames is None else move_debounce_frames
-        if self.move_debounce_frames < 1:
-            raise ValueError(f"move_debounce_frames must be >= 1, got {self.move_debounce_frames}")
+    def __init__(self):
         self.state = "CALIBRATING"
         self.baseline = None
         self.calib_window = deque(maxlen=CALIBRATION_FRAMES)
@@ -93,9 +81,6 @@ class RepDetector:
         self.rep_buffer = []
         self.side_votes = []
         self.bad_confidence_streak = 0
-        # Visible out-of-band frames waiting for MOVE_DEBOUNCE_FRAMES
-        # confirmation while RESTING: (angle_deg, side) pairs.
-        self.pending: list[tuple[float, str | None]] = []
 
     def update(self, visible: bool, angle_deg: float | None, side: str | None,
                failed: list[int] | None = None):
@@ -127,16 +112,11 @@ class RepDetector:
             if not visible:
                 return "none", None
             if abs(angle_deg - self.baseline) <= REST_BAND_DEG:
-                self.pending = []  # a blip shorter than the debounce: not a rep
                 self.rest_window.append(angle_deg)
                 self.baseline = statistics.fmean(self.rest_window)
                 return "none", None
-            self.pending.append((angle_deg, side))
-            if len(self.pending) < self.move_debounce_frames:
-                return "none", None
-            self.rep_buffer = [a for a, _ in self.pending]
-            self.side_votes = [s for _, s in self.pending]
-            self.pending = []
+            self.rep_buffer = [angle_deg]
+            self.side_votes = [side]
             self.bad_confidence_streak = 0
             self.state = "MOVING"
             return "none", None
@@ -262,24 +242,6 @@ def process_frame(detector: RepDetector, parallel: dict, landmarks, exercise: st
     prev_state = detector.state
     event, payload = detector.update(visible, angle_deg, side, failed)
     new_state = detector.state
-
-    # Debounce bookkeeping (RepDetector.pending): while a RESTING->MOVING
-    # start is pending, stash elbow/trunk for the pending frames so that,
-    # once confirmed, they join the rep exactly like RepDetector moves its
-    # pending angles into rep_buffer -- keeping the three lists aligned.
-    pending = parallel.setdefault("pending", {"elbow": [], "trunk": [], "total_frames": 0})
-    if prev_state == "RESTING" and new_state == "MOVING":
-        parallel["elbow"] = pending["elbow"] + parallel["elbow"]
-        parallel["trunk"] = pending["trunk"] + parallel["trunk"]
-        parallel["total_frames"] += pending["total_frames"]
-        pending["elbow"], pending["trunk"], pending["total_frames"] = [], [], 0
-    elif prev_state == "RESTING" and detector.pending:
-        pending["total_frames"] += 1
-        if visible:
-            pending["elbow"].append(elbow_val)
-            pending["trunk"].append(trunk_val)
-    elif pending["total_frames"]:
-        pending["elbow"], pending["trunk"], pending["total_frames"] = [], [], 0
 
     in_rep_span = prev_state == "MOVING" or (prev_state == "RESTING" and new_state == "MOVING")
     if in_rep_span:
