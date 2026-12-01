@@ -91,6 +91,15 @@ def main() -> None:
         with zipfile.ZipFile(zip_path) as zf:
             zf.extractall(extract_dir)
 
+    # The archive keeps one folder per exercise (videos/Ex1/...), but the
+    # benchmark scripts expect data/rehab24_6/videos/<file>.mp4 (and only
+    # use Ex1, arm abduction). Move Ex1's videos up one level.
+    videos_dir = DATA_DIR / "videos"
+    for video in sorted((videos_dir / "Ex1").glob("*.mp4")):
+        target = videos_dir / video.name
+        if not target.exists():
+            video.replace(target)
+
     for flat_name in ("Segmentation.csv", "Segmentation.txt", "joints_names.txt"):
         shutil.copy(download_dir / flat_name, DATA_DIR / flat_name)
 

@@ -73,6 +73,21 @@ Streamlit (live webcam UI):
 streamlit run app.py
 ```
 
+The app opens on **Home**. Pages (sidebar), with the patient and exercise
+chosen in the sidebar applying to all of them:
+
+| Page | Who | What |
+|---|---|---|
+| Home | both | add/choose a patient, per-exercise status, 3-second camera and framing check |
+| Record reference | patient + therapist | 3 correct reps become this patient's reference; later sessions are scored against it |
+| Live session | patient | live video, rep counter, a verdict card and spoken cue per rep, summary at the end |
+| Progress | patient | good-form rate and reps per session over time |
+| Therapist dashboard | therapist | all patients, per-patient fault breakdown, sessions, notes |
+| Record evaluation clips | developer | guided recording of the evaluation shot list (`docs/recording_protocol.md`) |
+
+Typical first run: Home → add a patient → camera check → Record
+reference → Live session → Progress / Therapist dashboard.
+
 Headless, against a recorded video file (no webcam needed):
 ```
 python app.py --video path/to/clip.mp4 --scorer rules --exercise shoulder_abduction
@@ -81,7 +96,7 @@ python app.py --video path/to/clip.mp4 --scorer rules --exercise shoulder_abduct
 ## Camera permissions
 
 The Streamlit UI opens your webcam (`cv2.VideoCapture`) the first time
-you click "Start session". If the camera can't be opened, `open_webcam()`
+you click "Start session" (or the camera check / "Start recording"). If the camera can't be opened, `open_webcam()`
 raises a clear `RuntimeError` that the Streamlit UI now catches and
 shows via `st.error()` (see `app.py`) -- but the OS still has to grant
 camera access to begin with:
@@ -102,7 +117,8 @@ camera access to begin with:
 |---|---|---|
 | `models/pose_landmarker_lite.task` | **Everything** -- `src/pose_estimation.py` fails to import without it | Step 3 above |
 | `models/{exercise}.pkl` + `models/{exercise}.metadata.json` | Only `--scorer classifier` (the rules scorer, the default, doesn't need these) | Train locally: `python scripts/train_classifier.py` (needs the UI-PRMD dataset under `data/ui_prmd/` -- see `data/README.md`); not published anywhere to download |
-| `data/references/<name>.json` | Only `reference_relative` scoring mode | Created by recording a reference: Streamlit's "Record reference" mode, or `src.rules.build_reference()`/`save_reference()` programmatically -- see `docs/figures/reference_relative_scoring.mmd` |
+| `data/patients/<id>.json` | Patient names and notes in the UI | Created by Home's "Add a new patient"; patients that only have session logs are still listed |
+| `data/references/<name>.json` | Only `reference_relative` scoring mode | Created by recording a reference: the "Record reference" page (`<patient>_<exercise>.json`), or `src.rules.build_reference()`/`save_reference()` programmatically -- see `docs/figures/reference_relative_scoring.mmd` |
 | `logs/*.csv`, `logs/*.summary.json` | Nothing -- these are session **output**, written by `SessionTracker.save()` | Created automatically each session; nothing to provide |
 | `results/*` | Nothing -- these are diagnostic/benchmark script **output** | Created automatically when you run a `scripts/*.py` diagnostic |
 | `data/clips_manifest.csv`, `data/own_manifest.csv` | Only `scripts/evaluate_rules.py` / `scripts/evaluate_own_clips.py` | `data/own_manifest.csv` and the clips it lists (`data/recordings/<subject>/`) are written by the app's "Record evaluation clips" mode (see `docs/recording_protocol.md`); `data/clips_manifest.csv` you create yourself, from the template in `scripts/evaluate_rules.py`'s docstring |

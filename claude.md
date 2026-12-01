@@ -3,10 +3,11 @@
 ## What this is
 Real-time webcam-based rehabilitation coach. Pose estimation → joint angle
 computation → correctness scoring → feedback. University semester project,
-past Review 3: the full live pipeline is implemented and tested, and the
-REHAB24-6 benchmark has been run. Remaining work is evaluation on our own
-recorded clips (docs/recording_protocol.md, scripts/evaluate_own_clips.py)
-and the final report.
+past Review 3: the full live pipeline is implemented and tested, the
+REHAB24-6 benchmark has been run, and both exercises have been evaluated on
+our own recorded clips (docs/recording_protocol.md,
+scripts/evaluate_own_clips.py). The app is a multipage Streamlit frontend
+for patient and therapist. Remaining work: the final report and submission.
 
 ## Scope (do not expand without asking)
 Exactly two exercises, matching UI-PRMD's official names:
@@ -25,15 +26,24 @@ squats/lunges/leg raises back in.
    classifier`; shown to be biased on live webcam reps)
 4. Real-Time Feedback Engine — src/feedback.py — visual overlay + TTS
 5. Progress Tracking — src/tracking.py — session logs
-6. UI — app.py — Streamlit
+6. UI — app.py + ui/ (page modules, rendering only; app.py is their only
+   importer) — Streamlit multipage app
 Shared live orchestration (RepDetector, process_frame, Session) lives in
 src/pipeline.py; app.py and every script import it from there.
 
 ## Current status (update when this changes)
-- Both exercises have a rules config. Abduction is benchmarked on
-  REHAB24-6; rotation (config/exercises/shoulder_rotation.json) is
-  provisional and unvalidated — its angle depends on MediaPipe depth.
-- Every threshold is a developer placeholder; none is physiotherapist-set.
+- Abduction: benchmarked on REHAB24-6 (reference-relative scoring 82.5%
+  balanced accuracy on unseen subjects, commit 37f4b74) and on own clips.
+  The live app scores reference-relative whenever the patient has a
+  recorded reference.
+- Rotation: evaluated on own clips (commit f1a1203); only tempo and the rep
+  count are usable. rotation_range, elbow_bent and trunk_lean are listed in
+  the config's "experimental_rules": shown in the UI, left out of the
+  verdict and spoken cues. Its angle depends on MediaPipe depth.
+- Every per-video script resets MediaPipe tracking state first
+  (pose_estimation.reset_tracking); numbers from before f1a1203 are stale.
+- Every threshold is a developer placeholder or derived from REHAB24-6;
+  none is physiotherapist-set.
 - REHAB24-6 data, the landmark cache and results/ are gitignored — numbers
   in commit messages must be re-produced by running the scripts, per the
   hard rules below.
