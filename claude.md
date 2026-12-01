@@ -31,13 +31,8 @@ src/pipeline.py; app.py and every script import it from there.
 
 ## Current status (update when this changes)
 - Both exercises have a rules config. Abduction is benchmarked on
-  REHAB24-6 and works on own clips in reference-relative mode.
-- Rotation (decision 2026-12-02, docs/open_questions.md item 6): only
-  tempo and the rep count are reliable, and the rep count can split one
-  rep into two. rotation_range, elbow_bent and trunk_lean are
-  experimental (config `experimental_rules`: shown, not in the verdict
-  or cues). A start debounce and a depth-free 2D proxy were tried and
-  did not help; do not re-try them without new data.
+  REHAB24-6; rotation (config/exercises/shoulder_rotation.json) is
+  provisional and unvalidated — its angle depends on MediaPipe depth.
 - Every threshold is a developer placeholder; none is physiotherapist-set.
 - REHAB24-6 data, the landmark cache and results/ are gitignored — numbers
   in commit messages must be re-produced by running the scripts, per the
