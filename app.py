@@ -9,6 +9,7 @@ features(), not a single frame's angle_deg.
 """
 
 import argparse
+import subprocess
 import sys
 import time
 from collections import Counter
@@ -18,7 +19,7 @@ import cv2
 import pandas as pd
 import streamlit as st
 
-from src import clip_recorder
+from src import clip_qc, clip_recorder
 from src import rules as rules_module
 from src.classifier import is_within_correct_range
 from src.feature_extraction import EXERCISES, MIN_VISIBILITY, extract_rep_features, select_side
@@ -211,6 +212,71 @@ def release_clip_recorder() -> None:
     st.session_state.pop("clip_armed", None)
 
 
+QC_ICON = {clip_qc.VERDICT_OK: "✅", clip_qc.VERDICT_CHECK: "⚠️", clip_qc.VERDICT_RERECORD: "🔁"}
+REPO_ROOT = Path(__file__).resolve().parent
+
+
+def start_clip_check(take: dict, result) -> None:
+    """Run scripts/check_clip.py on the just-saved clip in a separate
+    process (its own MediaPipe model, so it can't collide with the live
+    preview's). The result lands in <clip>.qc.json; the record loop polls
+    for it."""
+    clip = Path(take["path"])
+    clip_qc.qc_path_for(clip).unlink(missing_ok=True)
+    cmd = [sys.executable, str(REPO_ROOT / "scripts" / "check_clip.py"), str(clip),
+           "--exercise", take["exercise"], "--role", take["shot"].role, "--intended", take["shot"].intended,
+           "--expected-reps", str(take["shot"].reps), "--header-fps", str(result.header_fps),
+           "--dropped-frames", str(result.dropped_frames)]
+    if result.measured_fps:
+        cmd += ["--measured-fps", str(result.measured_fps)]
+    log = open(clip.with_name(clip.name + ".qc.log"), "w")
+    proc = subprocess.Popen(cmd, cwd=REPO_ROOT, stdout=log, stderr=subprocess.STDOUT)
+    log.close()  # the child keeps its own handle
+    st.session_state.setdefault("clip_checks", {})[clip.as_posix()] = {
+        "proc": proc, "exercise": take["exercise"], "shot_key": take["shot"].key, "announced": False}
+    st.session_state.clip_last_checked = clip.as_posix()
+
+
+def clip_check_state(clip: Path):
+    """("pending", None) | ("done", result dict) | ("failed", None) | (None, None)."""
+    job = st.session_state.get("clip_checks", {}).get(Path(clip).as_posix())
+    if job is not None and job["proc"].poll() is None:
+        return "pending", None
+    result = clip_qc.load_result(clip)
+    if result is not None:
+        return "done", result
+    if job is not None:
+        return "failed", None
+    return None, None
+
+
+def show_check_result(clip: Path, heading: str) -> None:
+    state, result = clip_check_state(clip)
+    if state == "pending":
+        st.info(f"{heading}: checking `{Path(clip).name}`... (runs in the background; you can carry on)")
+    elif state == "failed":
+        st.error(f"{heading}: the check for `{Path(clip).name}` didn't finish. See "
+                 f"`{Path(clip).name}.qc.log` next to the clip.")
+    elif state == "done":
+        verdict = result["verdict"]
+        lines = [f"**{heading}: {QC_ICON[verdict]} {verdict.upper()}** (`{Path(clip).name}`)"]
+        lines += [f"- Re-record because: {p}" for p in result["problems"]]
+        lines += [f"- Check: {w}" for w in result["warnings"]]
+        lines += [f"- {f}" for f in result["facts"]]
+        {clip_qc.VERDICT_OK: st.success, clip_qc.VERDICT_CHECK: st.warning,
+         clip_qc.VERDICT_RERECORD: st.error}[verdict]("\n".join(lines))
+
+
+def finished_checks_to_announce():
+    """Checks that finished since the last announcement: [(clip, job, result)]."""
+    out = []
+    for clip, job in st.session_state.get("clip_checks", {}).items():
+        if not job["announced"] and job["proc"].poll() is not None:
+            job["announced"] = True
+            out.append((clip, job, clip_qc.load_result(clip)))
+    return out
+
+
 def framing_for_frame(frame, exercise: str):
     """Run pose once on `frame` and check framing on the image-space
     landmarks: the active side's landmarks the exercise's rules need
@@ -279,9 +345,16 @@ def record_clips_ui(exercise: str, subject_raw: str) -> None:
 
     st.progress(len(done & {s.key for s in shots}) / len(shots),
                 text=f"{len(done & {s.key for s in shots})}/{len(shots)} clips recorded for {EXERCISES[exercise]}")
-    labels = [f"{'✅' if s.key in done else '⬜'} {i + 1}. {s.role} / {s.intended} ({s.reps} reps)"
+    def status_icon(s) -> str:
+        if s.key not in done:
+            return "⬜"
+        state, result = clip_check_state(clip_recorder.clip_path(exercise, subject, s))
+        return {"pending": "⏳", "failed": "❓"}.get(state, QC_ICON[result["verdict"]] if result else "☑️")
+
+    labels = [f"{status_icon(s)} {i + 1}. {s.role} / {s.intended} ({s.reps} reps)"
               for i, s in enumerate(shots)]
-    chosen = st.radio("Shot list (click to jump to a clip)", labels, index=st.session_state[idx_key],
+    chosen = st.radio("Shot list (click to jump to a clip). ✅ check passed, ⚠️ look at the warning, "
+                      "🔁 record again, ⏳ checking", labels, index=st.session_state[idx_key],
                       disabled=busy)
     st.session_state[idx_key] = labels.index(chosen)
 
@@ -307,6 +380,11 @@ def record_clips_ui(exercise: str, subject_raw: str) -> None:
         st.caption(f"File: `{path.as_posix()}`")
         if shot.key in done and not busy:
             st.info("Already recorded. Recording again replaces the file and its manifest row.")
+            show_check_result(path, "Check for this clip")
+
+    last_checked = st.session_state.get("clip_last_checked")
+    if last_checked and Path(last_checked) != path and Path(last_checked).exists():
+        show_check_result(Path(last_checked), "Last saved clip")
 
     # --- camera ---------------------------------------------------------
     recorder = st.session_state.get("clip_recorder")
@@ -366,7 +444,9 @@ def record_clips_ui(exercise: str, subject_raw: str) -> None:
         ] if part)
         clip_recorder.upsert_manifest_row(
             clip_recorder.manifest_row(take["exercise"], take["subject"], take["shot"], take["path"], notes))
-        msgs = [f"Saved `{result.path.as_posix()}`: {result.summary()}. Manifest row written."]
+        start_clip_check(take, result)
+        msgs = [f"Saved `{result.path.as_posix()}`: {result.summary()}. Manifest row written; "
+                "the quality check is running."]
         if result.fps_mismatch:
             msgs.append(f"WARNING: frames arrived at {result.measured_fps:.2f} fps but the file header says "
                         f"{result.header_fps:.2f} fps, so it will play back at the wrong speed. Re-record it.")
@@ -401,6 +481,7 @@ def record_clips_ui(exercise: str, subject_raw: str) -> None:
     frame_slot = st.empty()
     status_slot = st.empty()
     last_idx = -1
+    last_poll = 0.0
     while True:
         if recorder.error:
             status_slot.error(f"{recorder.error} The take in progress will be saved up to this point "
@@ -410,6 +491,21 @@ def record_clips_ui(exercise: str, subject_raw: str) -> None:
         if frame is None or idx == last_idx:
             time.sleep(0.005)
             continue
+        if time.monotonic() - last_poll > 0.5:  # announce finished clip checks
+            last_poll = time.monotonic()
+            finished = finished_checks_to_announce()
+            if finished:
+                if "clip_speech" not in st.session_state:
+                    st.session_state.clip_speech = SpeechFeedback()
+                for clip, job, result in finished:
+                    if result is None:
+                        continue
+                    st.session_state.clip_speech.speak(result["spoken"])
+                    # Bad clip of this exercise: jump back to it (unless mid-take).
+                    if (result["verdict"] == clip_qc.VERDICT_RERECORD and not busy
+                            and job["exercise"] == exercise):
+                        st.session_state[idx_key] = [s.key for s in shots].index(job["shot_key"])
+                st.rerun()
         last_idx = idx
         framing, normalized = framing_for_frame(frame, exercise)
         now = time.monotonic()

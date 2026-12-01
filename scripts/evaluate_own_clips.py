@@ -382,6 +382,15 @@ def main(argv=None) -> None:
               f"{args.manifest} -- nothing to evaluate.")
         return
 
+    # Recording-quality check results from the record mode (src.clip_qc), if any.
+    from src import clip_qc
+    for r in rows:
+        qc = clip_qc.load_result(r["clip"])
+        if qc is None:
+            print(f"  note: no quality check result for {r['clip']}")
+        elif qc["verdict"] == clip_qc.VERDICT_RERECORD:
+            print(f"  WARNING: {r['clip']} failed its quality check (re-record): {'; '.join(qc['problems'])}")
+
     reference_rows = [r for r in rows if r["role"] == "reference"]
     calibration_rows = [r for r in rows if r["role"] == "calibration"]
     eval_rows = [r for r in rows if r["role"] == "eval"]
