@@ -1,7 +1,18 @@
 # Recording protocol for our own clips
 
 For `data/own_manifest.csv` / `scripts/evaluate_own_clips.py` (see that
-script's docstring for how these clips are used). All clips for one
+script's docstring for how these clips are used). Covers both
+exercises: one sitting records the abduction shot list and then the
+rotation shot list.
+
+The easiest way to record is the app's **"Record evaluation clips"**
+mode (`streamlit run app.py`). It walks through the shot lists below
+one clip at a time, runs a framing check on a live preview, saves raw
+frames (no overlay) at the camera's real resolution and frame rate,
+names each file as described here, and writes or replaces the clip's
+row in `data/own_manifest.csv`. The shot lists live in
+`src/clip_recorder.py` (`SHOT_LISTS`), which is also where
+`scripts/evaluate_own_clips.py` gets the fault -> expected-rule mapping. All clips for one
 subject should be recorded in one sitting, same spot, same setup --
 the whole point of a personal reference/calibration is that it only
 has to generalize across THIS person's own future sessions, not across
@@ -37,6 +48,14 @@ subjects or cameras the way the REHAB24-6 work had to.
   timing-based threshold in this project (tempo_min_s/tempo_max_s,
   tol_tempo_frac) was derived and tested against; a different fps
   would need those thresholds re-validated, not just re-measured.
+- If the camera can't do 1080p/30, record at what it can do and say so
+  in the report. The record mode shows the real format and warns when
+  it differs. (The development laptop's webcam gives 1280x720 at
+  about 30 fps.)
+- The record mode writes each file's header fps from the measured frame
+  arrival rate and warns if frames arrived at a different rate during
+  the take, or if any were dropped. Re-record such a clip: its tempo
+  would be wrong.
 
 ## Per-clip metadata
 
@@ -58,9 +77,17 @@ want more than those two columns) covering:
 
 ## Clip roles and filenames
 
-Filename convention: `abd_<role>_<intended>_<nn>.mp4` (`nn` = a
-2-digit clip index, for when a role/intended combination needs more
-than one clip -- e.g. a eval session split across two files).
+Filename convention: `<prefix>_<role>_<intended>_<nn>.mp4`, with prefix
+`abd` (abduction) or `rot` (rotation), and `nn` a 2-digit clip index,
+for when a role/intended combination needs more than one clip (e.g. an
+eval session split across two files). Files go in a folder per subject,
+`data/recordings/<subject>/`, because different subjects' clips share
+filenames. The manifest's `exercise` column says which exercise a row
+belongs to (rows without it fall back to the filename prefix), and
+`scripts/evaluate_own_clips.py --exercise <exercise> --subject
+<subject>` evaluates one exercise for one subject.
+
+### Shoulder abduction (`abd_`)
 
 | role | intended | reps | purpose |
 |---|---|---|---|
@@ -77,5 +104,35 @@ Example filenames: `abd_reference_correct_01.mp4`,
 `abd_eval_fault_lowarm_01.mp4`, `abd_eval_fault_trunk_01.mp4`,
 `abd_eval_fault_elbow_01.mp4`, `abd_eval_fault_fast_01.mp4`.
 
-Each row above corresponds to one row in `data/own_manifest.csv` (see
-that file's header/example rows for the exact columns).
+### Shoulder internal-external rotation (`rot_`)
+
+Upper arm out to the side at shoulder height, elbow bent at about 90
+degrees, forearm rotating up and down (UI-PRMD movement 9). Same roles
+and rep counts as abduction; the faults differ.
+
+| role | intended | reps | purpose |
+|---|---|---|---|
+| `reference` | `correct` | 3 | The per-patient Reference, as for abduction. |
+| `calibration` | `correct` | 8 | Derives `reference_relative` tolerances (`tol_range_deg`, `tol_elbow_dev_deg`, `tol_trunk_deg`, `tol_tempo_frac`). |
+| `eval` | `correct` | 10 | False-fail rate. |
+| `eval` | `fault_smallarc` | 5 | Forearm rotated through only a small arc -- expected to fail `rotation_range`. |
+| `eval` | `fault_elbow` | 5 | Elbow opened well past 90 degrees during the rotation -- expected to fail `elbow_bent`. |
+| `eval` | `fault_trunk` | 5 | Deliberate trunk lean -- expected to fail `trunk_lean`. |
+| `eval` | `fault_fast` | 5 | Deliberately rushed tempo -- expected to fail `tempo`. |
+
+Example filenames: `rot_reference_correct_01.mp4`,
+`rot_eval_fault_smallarc_01.mp4`, `rot_eval_fault_elbow_01.mp4`.
+
+Rotation is the less reliable exercise to score: its angle depends on
+MediaPipe's depth estimate (see `config/exercises/shoulder_rotation.json`),
+and its thresholds are untested placeholders. These clips are the first
+real test of them.
+
+## Manifest columns
+
+`data/own_manifest.csv` has one row per clip:
+`clip,role,intended,expected_reps,subject,exercise,notes`. The record
+mode fills `notes` with the sitting's setup notes plus the recorded
+format (resolution, header and measured fps, frame count, dropped
+frames) and the time. If you write rows by hand, keep `clip` relative
+to the repository root, since the evaluator opens it from there.

@@ -234,3 +234,137 @@ def test_insufficient_data_rate():
     all_results = [result("pass"), result("fail"), result("insufficient_data"), result("insufficient_data")]
     k, n = insufficient_data_rate(all_results)
     assert (k, n) == (2, 4)
+
+
+# --- --exercise support: rotation features, mapping, row selection --------
+
+from scripts.evaluate_own_clips import (  # noqa: E402
+    TOLERANCE_FEATURES,
+    parse_args,
+    reference_relative_config,
+    row_exercise,
+    select_rows,
+)
+from src import rules as rules_module  # noqa: E402
+
+
+def test_one_sided_deviation_rotation_features():
+    ref = {"angle_range": 80.0, "elbow_dev_max": 10.0}
+    assert one_sided_deviation("angle_range", {"angle_range": 60.0}, ref) == 20.0
+    assert one_sided_deviation("angle_range", {"angle_range": 95.0}, ref) == 0.0
+    assert one_sided_deviation("elbow_dev_max", {"elbow_dev_max": 25.0}, ref) == 15.0
+    assert one_sided_deviation("elbow_dev_max", {"elbow_dev_max": 5.0}, ref) == 0.0
+
+
+def make_rotation_rep(low=30.0, high=110.0, elbow=95.0, trunk=4.0, n_frames=60):
+    angle = [low] + [high] * n_frames + [low]
+    return {"angle_deg": angle, "elbow_angle_deg": [elbow] * len(angle), "trunk_lean_deg": [trunk] * len(angle)}
+
+
+def test_derive_tolerances_rotation_keys_and_floors():
+    medians = {"angle_range": 80.0, "elbow_dev_max": 5.0, "trunk_max": 4.0, "tempo_s": 62 / 30}
+    reps = [make_rotation_rep(high=90.0, elbow=120.0), make_rotation_rep(high=110.0)]  # arcs 60 and 80
+    result = derive_tolerances(reps, fps=30.0, reference_medians=medians, exercise="shoulder_rotation",
+                               elbow_target_deg=90.0)
+    assert set(TOLERANCE_FEATURES["shoulder_rotation"].values()) <= set(result)
+    assert "tol_peak_deg" not in result
+    assert result["raw_p95"]["tol_range_deg"] == pytest.approx(19.0)  # p95 of [20, 0]
+    assert result["tol_range_deg"] == pytest.approx(19.0)
+    assert result["raw_p95"]["tol_elbow_dev_deg"] == pytest.approx(23.75)  # p95 of [25, 0]
+    # trunk deviation is 0 for both reps -> raised to the floor
+    assert result["tol_trunk_deg"] == rules_module.TOLERANCE_FLOORS["tol_trunk_deg"]
+
+
+def test_reference_relative_config_scores_rotation_rep():
+    demo = rules_module.load_config("shoulder_rotation")
+    medians = {"angle_range": 80.0, "elbow_dev_max": 5.0, "trunk_max": 4.0, "tempo_s": 62 / 30}
+    tolerances = derive_tolerances([make_rotation_rep()], 30.0, medians, "shoulder_rotation", 90.0)
+    config = reference_relative_config(demo, tolerances, "shoulder_rotation", "2026-12-01", "abc")
+    assert config["mode"] == "reference_relative"
+    assert config["tol_range_deg"]["value"] == tolerances["tol_range_deg"]
+    assert demo.get("mode", "absolute") != "reference_relative"  # demo config left untouched
+    reference = {"name": "r", "exercise": "shoulder_rotation", "medians": medians}
+    good = rules_module.score_rep({**make_rotation_rep(), "valid_fraction": 1.0}, config, 30.0, reference=reference)
+    assert good["status"] == "pass", good
+    small = rules_module.score_rep({**make_rotation_rep(high=60.0), "valid_fraction": 1.0}, config, 30.0,
+                                   reference=reference)
+    assert "rotation_range" in small["failed_rules"]
+
+
+def test_fault_detection_rates_rotation_mapping():
+    rates = fault_detection_rates({"fault_smallarc": [result("fail", ["rotation_range"])]}, "shoulder_rotation")
+    assert set(rates) == {"fault_smallarc", "fault_elbow", "fault_trunk", "fault_fast"}
+    assert rates["fault_smallarc"]["expected_rule"] == (1, 1)
+    assert rates["fault_elbow"]["rule_id"] == "elbow_bent"
+
+
+def test_row_exercise_uses_column_then_filename_prefix():
+    assert row_exercise({"clip": "x/abd_eval_correct_01.mp4", "exercise": "shoulder_rotation"}) == "shoulder_rotation"
+    assert row_exercise({"clip": "x/rot_eval_correct_01.mp4"}) == "shoulder_rotation"
+    assert row_exercise({"clip": "x/abd_eval_correct_01.mp4", "exercise": ""}) == "shoulder_abduction"
+    assert row_exercise({"clip": "x/whatever.mp4"}) is None
+
+
+def test_select_rows_filters_exercise_and_subject():
+    rows = [
+        {"clip": "a/abd_reference_correct_01.mp4", "subject": "s1", "role": "reference"},
+        {"clip": "a/rot_reference_correct_01.mp4", "subject": "s1", "role": "reference"},
+        {"clip": "b/abd_reference_correct_01.mp4", "subject": "s2", "role": "reference"},
+    ]
+    with pytest.raises(ValueError):
+        select_rows(rows, "shoulder_abduction", None)  # two subjects, none chosen
+    assert [r["clip"] for r in select_rows(rows, "shoulder_abduction", "s2")] == ["b/abd_reference_correct_01.mp4"]
+    assert len(select_rows(rows, "shoulder_rotation", None)) == 1
+
+
+def test_parse_args_exercise_choice():
+    assert parse_args([]).exercise == "shoulder_abduction"
+    assert parse_args(["--exercise", "shoulder_rotation", "--subject", "s1"]).subject == "s1"
+    with pytest.raises(SystemExit):
+        parse_args(["--exercise", "squat"])
+
+
+@pytest.mark.parametrize("exercise", ["shoulder_abduction", "shoulder_rotation"])
+def test_main_end_to_end_with_stubbed_clip_processing(tmp_path, monkeypatch, exercise):
+    """main()'s glue on synthetic reps: process_clip_reps() is replaced so
+    no video or MediaPipe runs. Checks rows are picked by exercise and
+    subject, tempo uses the clip's video fps (not processing fps), and
+    the report lists this exercise's faults."""
+    import scripts.evaluate_own_clips as eoc
+    from src import clip_recorder as cr
+
+    prefix = cr.EXERCISE_PREFIX[exercise]
+    manifest = tmp_path / "own_manifest.csv"
+    for shot in cr.shot_list(exercise):
+        cr.upsert_manifest_row(cr.manifest_row(exercise, "s1", shot, Path(f"rec/s1/{cr.clip_filename(exercise, shot)}")), manifest)
+    # a row of the other exercise and another subject must be ignored
+    other = "shoulder_rotation" if exercise == "shoulder_abduction" else "shoulder_abduction"
+    cr.upsert_manifest_row(cr.manifest_row(other, "s1", cr.shot_list(other)[0], Path("rec/s1/other.mp4")), manifest)
+    cr.upsert_manifest_row(cr.manifest_row(exercise, "s2", cr.shot_list(exercise)[0], Path("rec/s2/x.mp4")), manifest)
+
+    if exercise == "shoulder_abduction":
+        good = {"angle_deg": [20.0] + [95.0] * 70 + [20.0], "elbow_angle_deg": [170.0] * 72, "trunk_lean_deg": [3.0] * 72}
+    else:
+        good = make_rotation_rep(n_frames=70)
+    good = {**good, "valid_fraction": 1.0}
+    seen = []
+
+    def fake_process(path, ex):
+        assert ex == exercise
+        assert Path(path).name.startswith(prefix + "_")
+        assert "s2" not in str(path)
+        seen.append(Path(path).name)
+        # processing fps 5 would make every rep look 6x too slow if used for tempo
+        return [good] * 3, 5.0, 30.0
+
+    monkeypatch.setattr(eoc, "process_clip_reps", fake_process)
+    monkeypatch.setattr(eoc, "RESULTS_DIR", tmp_path / "results")
+    eoc.main(["--exercise", exercise, "--subject", "s1", "--manifest", str(manifest)])
+
+    report = (tmp_path / "results" / f"own_clips_eval_{exercise}_s1.md").read_text()
+    assert len(seen) == len(cr.shot_list(exercise))
+    for fault in cr.fault_to_rule(exercise):
+        assert fault in report
+    # identical reps to the reference -> no tempo false fails under reference_relative
+    ref_section = report.split("## Reference_relative")[1]
+    assert "false-fail rate (correct reps): 0/3" in ref_section
