@@ -29,21 +29,29 @@
   "tol_peak_deg": {
     "value": 33.7,
     "status": "derived",
+    "derived_p95": 33.7,
+    "floor": 8.0,
     "comment": "p95 of max(0, ref_median - measured), pooled over calibration subjects' remaining correct reps"
   },
   "tol_elbow_deg": {
-    "value": 0.4,
-    "status": "derived",
-    "comment": "p95 of max(0, ref_median - measured)"
+    "value": 8.0,
+    "status": "derived_floored",
+    "derived_p95": 0.4,
+    "floor": 8.0,
+    "comment": "p95 of max(0, ref_median - measured); raised to the floor 8.0 (src.rules.TOLERANCE_FLOORS) because the derived p95 0.4 is below MediaPipe angle noise"
   },
   "tol_trunk_deg": {
-    "value": 3.9,
-    "status": "derived",
-    "comment": "p95 of max(0, measured - ref_median)"
+    "value": 4.0,
+    "status": "derived_floored",
+    "derived_p95": 3.9,
+    "floor": 4.0,
+    "comment": "p95 of max(0, measured - ref_median); raised to the floor 4.0 (src.rules.TOLERANCE_FLOORS) because the derived p95 3.9 is below MediaPipe angle noise"
   },
   "tol_tempo_frac": {
     "value": 0.281,
     "status": "derived",
+    "derived_p95": 0.281,
+    "floor": 0.2,
     "comment": "p95 of |measured - ref_median| / ref_median"
   },
   "target_peak_deg": {
@@ -92,5 +100,16 @@
     "trunk_lean": "Keep your torso upright -- try not to lean.",
     "tempo": "Move at a steadier, more controlled pace.",
     "insufficient_data": "Keep your whole arm in view."
+  },
+  "floors_applied": {
+    "commit": "476d2e37ee427c0e00781df10195036183a0c844",
+    "dirty": false,
+    "date": "2026-12-01",
+    "floors": {
+      "tol_peak_deg": 8.0,
+      "tol_elbow_deg": 8.0,
+      "tol_trunk_deg": 4.0,
+      "tol_tempo_frac": 0.2
+    }
   }
 }
