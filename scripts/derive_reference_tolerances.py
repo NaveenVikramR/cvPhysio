@@ -25,6 +25,10 @@ absolute-mode fallback keys are copied from the already-derived
 front-view absolute config (config/exercises/benchmarks/
 rehab24_abduction.json), since score_rep() needs them whenever this
 mode has no reference supplied. Warns if n (deviation reps) < 30.
+
+Each tolerance is max(p95, src.rules.TOLERANCE_FLOORS[key]); the raw p95
+and the floor are both written into the entry. `--floors-only` re-applies
+the floors to the existing output file without any video/cache access.
 """
 
 import json
@@ -54,7 +58,51 @@ def calibration_front_correct_reps(manifest, split):
     ].sort_values(["subject", "video_id", "repetition_number"])
 
 
+TOL_KEYS = ("tol_peak_deg", "tol_elbow_deg", "tol_trunk_deg", "tol_tempo_frac")
+
+
+def tolerance_entry(key: str, derived_p95: float, how: str) -> dict:
+    """One tol_* config entry: value = max(derived p95, floor), with both
+    the raw p95 and the floor recorded so the floor is never hidden."""
+    floor = rules_module.TOLERANCE_FLOORS[key]
+    value = rules_module.apply_tolerance_floor(key, derived_p95)
+    floored = value > derived_p95
+    return {
+        "value": value,
+        "status": "derived_floored" if floored else "derived",
+        "derived_p95": derived_p95,
+        "floor": floor,
+        "comment": how + (f"; raised to the floor {floor} (src.rules.TOLERANCE_FLOORS) because the derived "
+                          f"p95 {derived_p95} is below MediaPipe angle noise" if floored else ""),
+    }
+
+
+def apply_floors_to_existing(path: Path = OUTPUT_PATH) -> dict:
+    """--floors-only: re-apply TOLERANCE_FLOORS to an already-derived config
+    WITHOUT re-reading any video/cache (no REHAB24-6 data needed). Uses
+    each entry's recorded derived_p95 if present, else its current value
+    (configs written before floors existed stored the raw p95 as value)."""
+    config = json.loads(path.read_text())
+    for key in TOL_KEYS:
+        entry = config[key]
+        derived = entry.get("derived_p95", entry["value"])
+        how = entry.get("comment", "").split("; raised to the floor")[0]
+        config[key] = tolerance_entry(key, derived, how)
+    commit, dirty = bm.git_provenance()
+    config["floors_applied"] = {"commit": commit, "dirty": dirty, "date": date.today().isoformat(),
+                                "floors": {k: rules_module.TOLERANCE_FLOORS[k] for k in TOL_KEYS}}
+    path.write_text(json.dumps(config, indent=2))
+    return config
+
+
 def main() -> None:
+    if "--floors-only" in sys.argv:
+        config = apply_floors_to_existing()
+        for key in TOL_KEYS:
+            print(f"{key}: derived_p95={config[key]['derived_p95']}  floor={config[key]['floor']}  "
+                  f"value={config[key]['value']}")
+        print(f"Rewrote {OUTPUT_PATH} (floors only, no video/cache read)")
+        return
     bm.RESCORE_ONLY = True  # never touch MediaPipe -- every video must already be cached
     commit, dirty = bm.git_provenance()
     landmark_space = pose_estimation.load_config().get("landmark_space", "world")
@@ -148,14 +196,14 @@ def main() -> None:
         "date": date.today().isoformat(),
         "commit": commit,
         "per_subject_reference_medians": per_subject_reference,
-        "tol_peak_deg": {"value": round(p95["peak_angle"], 1), "status": "derived",
-                          "comment": "p95 of max(0, ref_median - measured), pooled over calibration subjects' remaining correct reps"},
-        "tol_elbow_deg": {"value": round(p95["elbow_min"], 1), "status": "derived",
-                           "comment": "p95 of max(0, ref_median - measured)"},
-        "tol_trunk_deg": {"value": round(p95["trunk_max"], 1), "status": "derived",
-                           "comment": "p95 of max(0, measured - ref_median)"},
-        "tol_tempo_frac": {"value": round(p95["tempo_s"], 3), "status": "derived",
-                            "comment": "p95 of |measured - ref_median| / ref_median"},
+        "tol_peak_deg": tolerance_entry("tol_peak_deg", round(p95["peak_angle"], 1),
+                                        "p95 of max(0, ref_median - measured), pooled over calibration subjects' remaining correct reps"),
+        "tol_elbow_deg": tolerance_entry("tol_elbow_deg", round(p95["elbow_min"], 1),
+                                         "p95 of max(0, ref_median - measured)"),
+        "tol_trunk_deg": tolerance_entry("tol_trunk_deg", round(p95["trunk_max"], 1),
+                                         "p95 of max(0, measured - ref_median)"),
+        "tol_tempo_frac": tolerance_entry("tol_tempo_frac", round(p95["tempo_s"], 3),
+                                          "p95 of |measured - ref_median| / ref_median"),
         # absolute-mode fallback, copied from the already-derived front-view absolute config --
         # score_rep() needs these whenever reference_relative mode has no reference supplied.
         "target_peak_deg": absolute_config["target_peak_deg"],

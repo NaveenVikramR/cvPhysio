@@ -1,0 +1,43 @@
+{
+  "exercise": "shoulder_rotation",
+  "notice": "Every numeric value below is a provisional placeholder picked by the developer for testing, not a clinical judgment. A licensed physiotherapist must review and set appropriate values per patient before this is used for real feedback. KNOWN LIMITATION: the rotation angle (compute_shoulder_rotation_angle) depends on landmark depth, which monocular MediaPipe estimates poorly (scripts/diagnose_misclassification.py, scripts/rotation_proxy_experiment.py) -- this config has NOT been validated on webcam or REHAB24-6 data; treat rotation scoring as experimental until own-clip evaluation is done.",
+  "min_rotation_range_deg": {
+    "value": 40,
+    "status": "provisional",
+    "comment": "Minimum arc the rotation angle must sweep over one rep (max - min). Set above pipeline.MIN_REP_RANGE_DEG (25, the rep detector's own noise floor) so a rep that only just qualifies as a rep is still flagged as too small. Not data-derived."
+  },
+  "elbow_target_deg": {
+    "value": 90,
+    "status": "provisional",
+    "comment": "UI-PRMD movement 9 is performed with the elbow bent at about 90 deg."
+  },
+  "elbow_tolerance_deg": {
+    "value": 25,
+    "status": "provisional",
+    "comment": "Fail if the elbow angle drifts more than this far from elbow_target_deg at any point in the rep. Wide on purpose: MediaPipe's elbow angle is noisy when the forearm points toward the camera."
+  },
+  "max_trunk_lean_deg": {"value": 15, "status": "provisional"},
+  "tempo_min_s": {"value": 1.0, "status": "provisional"},
+  "tempo_max_s": {"value": 6.0, "status": "provisional"},
+  "cue_cooldown_s": {"value": 8, "status": "provisional"},
+  "min_valid_fraction": {"value": 0.7, "status": "provisional"},
+  "tol_range_deg": {
+    "value": 15,
+    "status": "provisional",
+    "comment": "reference_relative mode only: allowed shortfall of the rep's rotation arc below the reference's median arc."
+  },
+  "tol_elbow_dev_deg": {
+    "value": 10,
+    "status": "provisional",
+    "comment": "reference_relative mode only: allowed extra elbow drift (from elbow_target_deg) beyond the reference's own median drift."
+  },
+  "tol_trunk_deg": {"value": 5, "status": "provisional", "comment": "reference_relative mode only."},
+  "tol_tempo_frac": {"value": 0.3, "status": "provisional", "comment": "reference_relative mode only."},
+  "cues": {
+    "rotation_range": "Rotate your forearm through a bigger arc.",
+    "elbow_bent": "Keep your elbow bent at a right angle.",
+    "trunk_lean": "Keep your torso upright -- try not to lean.",
+    "tempo": "Move at a steadier, more controlled pace.",
+    "insufficient_data": "Keep your whole arm in view."
+  }
+}

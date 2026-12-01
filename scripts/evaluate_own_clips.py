@@ -148,8 +148,9 @@ def derive_tolerances(calibration_reps: list[dict], fps: float, reference_median
     """calibration_reps: a list of rep dicts, each {"angle_deg": [...],
     "elbow_angle_deg": [...], "trunk_lean_deg": [...]} (one per detected
     calibration rep). Returns {"tol_peak_deg", "tol_elbow_deg",
-    "tol_trunk_deg", "tol_tempo_frac", "n"} -- p95 of the one-sided
-    deviation from reference_medians, pooled over all calibration_reps.
+    "tol_trunk_deg", "tol_tempo_frac", "raw_p95", "n"} -- p95 of the one-
+    sided deviation from reference_medians, pooled over all
+    calibration_reps, raised to src.rules.TOLERANCE_FLOORS where lower.
     """
     deviations = {"peak_angle": [], "elbow_min": [], "trunk_max": [], "tempo_s": []}
     for rep in calibration_reps:
@@ -157,13 +158,18 @@ def derive_tolerances(calibration_reps: list[dict], fps: float, reference_median
         for key in deviations:
             deviations[key].append(one_sided_deviation(key, feat, reference_medians))
     n = len(calibration_reps)
-    return {
+    raw = {
         "tol_peak_deg": float(np.percentile(deviations["peak_angle"], 95)) if n else None,
         "tol_elbow_deg": float(np.percentile(deviations["elbow_min"], 95)) if n else None,
         "tol_trunk_deg": float(np.percentile(deviations["trunk_max"], 95)) if n else None,
         "tol_tempo_frac": float(np.percentile(deviations["tempo_s"], 95)) if n else None,
-        "n": n,
     }
+    # Same floors as scripts/derive_reference_tolerances.py (src.rules.
+    # TOLERANCE_FLOORS); the unfloored p95s are kept under "raw_p95".
+    result = {key: rules_module.apply_tolerance_floor(key, value) for key, value in raw.items()}
+    result["raw_p95"] = raw
+    result["n"] = n
+    return result
 
 
 def rep_count_metrics(detected: int, expected: int) -> dict:
@@ -309,10 +315,10 @@ def main() -> None:
         "exercise": EXERCISE, "mode": "reference_relative",
         "derived_from": "own recorded calibration clip(s)",
         "n_calibration_reps": tolerances["n"], "date": today, "commit": commit,
-        "tol_peak_deg": {"value": tolerances["tol_peak_deg"], "status": "derived"},
-        "tol_elbow_deg": {"value": tolerances["tol_elbow_deg"], "status": "derived"},
-        "tol_trunk_deg": {"value": tolerances["tol_trunk_deg"], "status": "derived"},
-        "tol_tempo_frac": {"value": tolerances["tol_tempo_frac"], "status": "derived"},
+        "tol_peak_deg": {"value": tolerances["tol_peak_deg"], "status": "derived", "raw_p95": tolerances["raw_p95"]["tol_peak_deg"]},
+        "tol_elbow_deg": {"value": tolerances["tol_elbow_deg"], "status": "derived", "raw_p95": tolerances["raw_p95"]["tol_elbow_deg"]},
+        "tol_trunk_deg": {"value": tolerances["tol_trunk_deg"], "status": "derived", "raw_p95": tolerances["raw_p95"]["tol_trunk_deg"]},
+        "tol_tempo_frac": {"value": tolerances["tol_tempo_frac"], "status": "derived", "raw_p95": tolerances["raw_p95"]["tol_tempo_frac"]},
         "target_peak_deg": demo_config["target_peak_deg"], "tolerance_deg": demo_config["tolerance_deg"],
         "min_elbow_straight_deg": demo_config["min_elbow_straight_deg"],
         "max_trunk_lean_deg": demo_config["max_trunk_lean_deg"],

@@ -89,7 +89,7 @@ def run_headless(video_path: str, exercise: str, scorer: str, span: tuple[int, i
             print(str(exc))
             cap.release()
             return
-        required_roles = rules_module.required_joint_roles()
+        required_roles = rules_module.required_joint_roles(exercise)
     else:
         if reference_path:
             print("WARNING: --reference is only used with --scorer rules; ignored with --scorer classifier.")
@@ -263,7 +263,7 @@ if __name__ == "__main__":
             session = Session(exercise)
             session.start()  # "Start session" button already gated entry into this block -- begin calibrating now
             smoother = build_smoother()
-            required_roles = rules_module.required_joint_roles() if rules_config else None
+            required_roles = rules_module.required_joint_roles(exercise) if rules_config else None
             speech = SpeechFeedback()
             cue_cooldown = rules_module.CueCooldown(rules_config["cue_cooldown_s"]["value"]) if rules_config else None
             rep_count = 0
@@ -404,7 +404,7 @@ if __name__ == "__main__":
             session = Session(exercise)
             session.start()
             smoother = build_smoother()
-            required_roles = rules_module.required_joint_roles()
+            required_roles = rules_module.required_joint_roles(exercise)
             collected_reps = []
             try:
                 while st.session_state.recording_reference and len(collected_reps) < k_reps:
@@ -445,7 +445,12 @@ if __name__ == "__main__":
 
             if len(collected_reps) >= k_reps:
                 st.session_state.recording_reference = False
-                reference = rules_module.build_reference(reference_name, exercise, collected_reps, fps)
+                try:
+                    elbow_target = rules_module.elbow_target_for(rules_module.load_config(exercise))
+                except FileNotFoundError:
+                    elbow_target = rules_module.DEFAULT_ELBOW_TARGET_DEG
+                reference = rules_module.build_reference(reference_name, exercise, collected_reps, fps,
+                                                         elbow_target_deg=elbow_target)
                 saved_path = rules_module.save_reference(reference)
                 st.success(f"Saved reference '{reference_name}' ({len(collected_reps)} reps) to {saved_path}")
                 st.json(reference["medians"])

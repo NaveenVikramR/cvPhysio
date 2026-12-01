@@ -6,12 +6,21 @@ classifier (src/classifier.py) is systematically biased on live webcam
 reps; this module is the default scorer for app.py instead. Must not
 import classifier.py or pose_estimation.py (module independence).
 
+Rule sets are per exercise (RULE_IDS_BY_EXERCISE, selected by
+config["exercise"], default shoulder_abduction):
+  shoulder_abduction: peak_angle, elbow_straight, trunk_lean, tempo
+  shoulder_rotation:  rotation_range, elbow_bent, trunk_lean, tempo
+
 Two scoring modes, selected by config["mode"]:
-  "absolute" (default, omitted "mode" key means this too): target_peak_deg
+  "absolute" (default, omitted "mode" key means this too): fixed
+    thresholds, same for every patient. Abduction: target_peak_deg
     +/- tolerance_deg, min_elbow_straight_deg, max_trunk_lean_deg,
-    tempo_min_s/tempo_max_s -- fixed thresholds, same for every patient.
+    tempo_min_s/tempo_max_s. Rotation: min_rotation_range_deg,
+    elbow_target_deg +/- elbow_tolerance_deg, max_trunk_lean_deg,
+    tempo_min_s/tempo_max_s.
   "reference_relative": tol_peak_deg/tol_elbow_deg/tol_trunk_deg/
-    tol_tempo_frac, applied relative to a Reference (median peak_angle/
+    tol_tempo_frac (rotation: tol_range_deg/tol_elbow_dev_deg/
+    tol_trunk_deg/tol_tempo_frac), applied relative to a Reference (median peak_angle/
     elbow_min/trunk_max/tempo_s over K reps -- see build_reference()/
     save_reference()/load_reference() below). Falls back to "absolute"
     (using the SAME config's absolute keys) if no reference is supplied
@@ -31,7 +40,21 @@ CONFIG_DIR = Path("config/exercises")
 REFERENCE_DIR = Path("data/references")
 DEFAULT_REFERENCE_K = 3
 
-RULE_IDS = ["peak_angle", "elbow_straight", "trunk_lean", "tempo"]
+# Rule set per exercise. config["exercise"] selects the set; a config
+# with no "exercise" key is treated as shoulder_abduction (the original,
+# and for a long time the only, rules config).
+DEFAULT_EXERCISE = "shoulder_abduction"
+RULE_IDS_BY_EXERCISE = {
+    "shoulder_abduction": ["peak_angle", "elbow_straight", "trunk_lean", "tempo"],
+    # Rotation (UI-PRMD movement 9): the forearm sweeps about the humeral
+    # axis with the elbow held bent at ~90 deg. rotation_range = arc the
+    # rotation angle sweeps over the rep (max - min); elbow_bent = the
+    # worst |elbow - elbow_target_deg| over the rep.
+    "shoulder_rotation": ["rotation_range", "elbow_bent", "trunk_lean", "tempo"],
+}
+# Kept for backward compatibility: the abduction rule ids.
+RULE_IDS = RULE_IDS_BY_EXERCISE[DEFAULT_EXERCISE]
+DEFAULT_ELBOW_TARGET_DEG = 90.0
 
 # Which joint roles each rule's underlying feature depends on -- the
 # single source of truth for what the confidence gate must check before
@@ -45,13 +68,50 @@ REQUIRED_ROLES_BY_RULE = {
     "elbow_straight": {"shoulder", "elbow", "wrist"},
     "trunk_lean": {"shoulder", "hip"},
     "tempo": set(),
+    # compute_shoulder_rotation_angle() uses shoulder, elbow, wrist, hip.
+    "rotation_range": {"shoulder", "elbow", "wrist", "hip"},
+    "elbow_bent": {"shoulder", "elbow", "wrist"},
 }
 
 
-def required_joint_roles() -> set[str]:
-    """Union of every active rule's required joint roles."""
+def rule_ids_for(exercise: str = DEFAULT_EXERCISE) -> list[str]:
+    if exercise not in RULE_IDS_BY_EXERCISE:
+        raise ValueError(f"No rule set defined for exercise '{exercise}'")
+    return RULE_IDS_BY_EXERCISE[exercise]
+
+
+def config_exercise(config: dict) -> str:
+    return config.get("exercise", DEFAULT_EXERCISE)
+
+
+# Minimum reference_relative tolerances. A tolerance derived as the p95
+# of one-sided deviations over a handful of calibration reps can come out
+# near zero (REHAB24-6: tol_elbow_deg = 0.4 deg from 9 reps), far below
+# the frame-to-frame noise of a MediaPipe joint angle, so almost every
+# correct rep then fails that rule. Derivation scripts take
+# max(derived, floor). These are provisional engineering floors (on the
+# order of the angle noise seen live), not clinical values.
+TOLERANCE_FLOORS = {
+    "tol_peak_deg": 8.0,
+    "tol_elbow_deg": 8.0,
+    "tol_trunk_deg": 4.0,
+    "tol_tempo_frac": 0.20,
+    "tol_range_deg": 10.0,
+    "tol_elbow_dev_deg": 8.0,
+}
+
+
+def apply_tolerance_floor(key: str, derived: float | None) -> float | None:
+    """max(derived, TOLERANCE_FLOORS[key]); None passes through (no data)."""
+    if derived is None:
+        return None
+    return max(float(derived), TOLERANCE_FLOORS[key])
+
+
+def required_joint_roles(exercise: str = DEFAULT_EXERCISE) -> set[str]:
+    """Union of every active rule's required joint roles for `exercise`."""
     roles = set()
-    for rule_id in RULE_IDS:
+    for rule_id in rule_ids_for(exercise):
         roles |= REQUIRED_ROLES_BY_RULE[rule_id]
     return roles
 
@@ -72,6 +132,13 @@ def _value(config: dict, key: str) -> float:
 
 
 def _absolute_bounds(config: dict) -> dict:
+    if config_exercise(config) == "shoulder_rotation":
+        return {
+            "rotation_range": (_value(config, "min_rotation_range_deg"), float("inf")),
+            "elbow_bent": (0.0, _value(config, "elbow_tolerance_deg")),
+            "trunk_lean": (0.0, _value(config, "max_trunk_lean_deg")),
+            "tempo": (_value(config, "tempo_min_s"), _value(config, "tempo_max_s")),
+        }
     target_peak = _value(config, "target_peak_deg")
     tolerance = _value(config, "tolerance_deg")
     min_elbow = _value(config, "min_elbow_straight_deg")
@@ -88,6 +155,21 @@ def _absolute_bounds(config: dict) -> dict:
 
 def _reference_relative_bounds(config: dict, reference: dict) -> dict:
     medians = reference["medians"]
+    if config_exercise(config) == "shoulder_rotation":
+        missing = {"angle_range", "elbow_dev_max", "trunk_max", "tempo_s"} - set(medians)
+        if missing:
+            raise ValueError(f"reference '{reference.get('name')}' lacks rotation medians {sorted(missing)} -- "
+                             "re-record it with this version of build_reference()")
+        ref_tempo = medians["tempo_s"]
+        tol_tempo_frac = _value(config, "tol_tempo_frac")
+        return {
+            # range: lower bound only (a bigger arc than the reference is fine).
+            "rotation_range": (medians["angle_range"] - _value(config, "tol_range_deg"), float("inf")),
+            # elbow: may drift from 90 deg up to the reference's own drift + tol.
+            "elbow_bent": (0.0, medians["elbow_dev_max"] + _value(config, "tol_elbow_dev_deg")),
+            "trunk_lean": (float("-inf"), medians["trunk_max"] + _value(config, "tol_trunk_deg")),
+            "tempo": (ref_tempo * (1 - tol_tempo_frac), ref_tempo * (1 + tol_tempo_frac)),
+        }
     tol_peak = _value(config, "tol_peak_deg")
     tol_elbow = _value(config, "tol_elbow_deg")
     tol_trunk = _value(config, "tol_trunk_deg")
@@ -141,18 +223,24 @@ def score_rep(rep: dict, config: dict, fps: float, reference: dict | None = None
     mode = config.get("mode", "absolute")
 
     warning = None
-    if mode == "reference_relative" and reference is not None:
+    exercise = config_exercise(config)
+    if mode == "reference_relative" and reference is not None and reference.get("exercise", exercise) != exercise:
+        warning = (f"reference '{reference.get('name')}' was recorded for {reference.get('exercise')}, not "
+                   f"{exercise} -- falling back to absolute thresholds.")
+        bounds = _absolute_bounds(config)
+    elif mode == "reference_relative" and reference is not None:
         bounds = _reference_relative_bounds(config, reference)
     else:
         if mode == "reference_relative" and reference is None:
             warning = "reference_relative mode requested but no reference was supplied -- falling back to absolute thresholds."
         bounds = _absolute_bounds(config)
 
-    peak = max(angle)
-    worst_elbow = min(elbow)
-    worst_trunk = max(trunk)
-    duration_s = len(angle) / fps
-    measured = {"peak_angle": peak, "elbow_straight": worst_elbow, "trunk_lean": worst_trunk, "tempo": duration_s}
+    summary = rep_summary_features(rep, fps, elbow_target_for(config))
+    measured = {
+        "peak_angle": summary["peak_angle"], "elbow_straight": summary["elbow_min"],
+        "rotation_range": summary["angle_range"], "elbow_bent": summary["elbow_dev_max"],
+        "trunk_lean": summary["trunk_max"], "tempo": summary["tempo_s"],
+    }
 
     rules = {
         rule_id: {
@@ -182,27 +270,40 @@ def score_rep(rep: dict, config: dict, fps: float, reference: dict | None = None
 # used by "reference_relative" mode above.
 # ---------------------------------------------------------------------------
 
-def rep_summary_features(rep: dict, fps: float) -> dict:
-    """peak_angle/elbow_min/trunk_max/tempo_s for one rep -- the same
-    per-rep aggregates score_rep() computes internally, exposed here so
-    a Reference can be built from K real reps' own measurements."""
+SUMMARY_FEATURES = ("peak_angle", "elbow_min", "trunk_max", "tempo_s", "angle_range", "elbow_dev_max")
+
+
+def elbow_target_for(config: dict) -> float:
+    return config["elbow_target_deg"]["value"] if "elbow_target_deg" in config else DEFAULT_ELBOW_TARGET_DEG
+
+
+def rep_summary_features(rep: dict, fps: float, elbow_target_deg: float = DEFAULT_ELBOW_TARGET_DEG) -> dict:
+    """Per-rep aggregates score_rep() checks, exposed so a Reference can
+    be built from K real reps' own measurements. peak_angle/elbow_min/
+    trunk_max/tempo_s are the abduction features; angle_range (max - min
+    of angle_deg) and elbow_dev_max (worst |elbow - elbow_target_deg|)
+    are the rotation features. All are always computed."""
+    angle, elbow = rep["angle_deg"], rep["elbow_angle_deg"]
     return {
-        "peak_angle": max(rep["angle_deg"]), "elbow_min": min(rep["elbow_angle_deg"]),
-        "trunk_max": max(rep["trunk_lean_deg"]), "tempo_s": len(rep["angle_deg"]) / fps,
+        "peak_angle": max(angle), "elbow_min": min(elbow),
+        "trunk_max": max(rep["trunk_lean_deg"]), "tempo_s": len(angle) / fps,
+        "angle_range": max(angle) - min(angle),
+        "elbow_dev_max": max(abs(e - elbow_target_deg) for e in elbow),
     }
 
 
-def build_reference(name: str, exercise: str, reps: list[dict], fps: float) -> dict:
+def build_reference(name: str, exercise: str, reps: list[dict], fps: float,
+                    elbow_target_deg: float = DEFAULT_ELBOW_TARGET_DEG) -> dict:
     """Median of rep_summary_features() over `reps` (K repetitions --
     e.g. captured once at the start of a patient's session, or a
     therapist's own demonstration). Raises ValueError if reps is empty
     -- a reference needs at least one rep to be meaningful."""
     if not reps:
         raise ValueError("build_reference() needs at least one rep")
-    summaries = [rep_summary_features(rep, fps) for rep in reps]
+    summaries = [rep_summary_features(rep, fps, elbow_target_deg) for rep in reps]
     medians = {
         col: float(statistics.median(s[col] for s in summaries))
-        for col in ("peak_angle", "elbow_min", "trunk_max", "tempo_s")
+        for col in SUMMARY_FEATURES
     }
     return {
         "name": name, "exercise": exercise, "k_reps": len(reps),
