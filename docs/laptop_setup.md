@@ -68,9 +68,11 @@ non-zero if anything FAILs.
 
 ## 5. Run the app
 
-Streamlit (live webcam UI):
+Streamlit (live webcam UI). On Windows, double-click `run.bat` (or run it
+from a terminal): it checks the venv and the pose model, then opens the app
+in your browser. Equivalent manual command:
 ```
-streamlit run app.py
+.venv\Scripts\python.exe -m streamlit run app.py
 ```
 
 The app opens on **Home**. Pages (sidebar), with the patient and exercise
@@ -87,6 +89,12 @@ chosen in the sidebar applying to all of them:
 
 Typical first run: Home → add a patient → camera check → Record
 reference → Live session → Progress / Therapist dashboard.
+
+No usable camera (or a demo in a dim room)? On Live session and Record
+reference, set **Input** to **Recorded clip** and pick any clip under
+`data/recordings/<subject>/` (or upload an .mp4). It plays at its own
+speed and is scored exactly as `scripts/evaluate_own_clips.py` would. The
+session is saved, labelled `replay:<file>` in the patient's history.
 
 Headless, against a recorded video file (no webcam needed):
 ```

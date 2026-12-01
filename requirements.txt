@@ -1,9 +1,12 @@
-opencv-python
-mediapipe
-scikit-learn
-pandas
-numpy
-streamlit
-pyttsx3
-matplotlib
-joblib
+# Versions the app was tested with (Python 3.13, Windows 11). Change a pin
+# only after re-running pytest and the live app on the new version.
+opencv-python==5.1.0.95
+mediapipe==1.2.3
+scikit-learn==1.9.1
+pandas==3.1.2
+numpy==2.5.5
+streamlit==1.67.0
+altair==6.3.0
+pyttsx3==2.99
+matplotlib==3.11.2
+joblib==1.6.0
