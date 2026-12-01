@@ -32,6 +32,7 @@ landmarks don't have that problem, so they're the default here
 """
 
 import json
+import threading
 from pathlib import Path
 
 import cv2
@@ -66,6 +67,14 @@ _landmarker = _create_landmarker()
 
 _next_timestamp_ms = 0
 
+# One landmarker serves the whole process. Streamlit runs each browser
+# session's script in its own thread, so two open tabs (or a page switch
+# racing a still-running loop) can call into it at once. MediaPipe's
+# VIDEO-mode landmarker is not thread-safe, and the timestamp counter is
+# a read-modify-write; unguarded concurrent calls crashed the app with a
+# native heap-corruption error (0xC0000374). Every use goes through this.
+_lock = threading.RLock()
+
 
 def reset_tracking() -> None:
     """Start a fresh landmarker with no tracking state, as if this
@@ -78,9 +87,10 @@ def reset_tracking() -> None:
     so each video's result is independent of which videos ran before it.
     A live webcam stream is one continuous video and never needs it."""
     global _landmarker, _next_timestamp_ms
-    _landmarker.close()
-    _landmarker = _create_landmarker()
-    _next_timestamp_ms = 0
+    with _lock:
+        _landmarker.close()
+        _landmarker = _create_landmarker()
+        _next_timestamp_ms = 0
 
 LANDMARK_SPACES = ("world", "normalized")
 
@@ -106,8 +116,9 @@ def get_pose_landmarks_pair(frame) -> tuple[
     global _next_timestamp_ms
     frame_rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
     mp_image = mp.Image(image_format=mp.ImageFormat.SRGB, data=frame_rgb)
-    result = _landmarker.detect_for_video(mp_image, _next_timestamp_ms)
-    _next_timestamp_ms += 33  # monotonic tick; VIDEO mode needs increasing values, not real elapsed time
+    with _lock:
+        result = _landmarker.detect_for_video(mp_image, _next_timestamp_ms)
+        _next_timestamp_ms += 33  # monotonic tick; VIDEO mode needs increasing values, not real elapsed time
 
     if not result.pose_landmarks:
         return None, None

@@ -71,3 +71,29 @@ def test_result_independent_of_previous_clip():
     process_clip_reps(elbow, "shoulder_rotation")
     again = len(process_clip_reps(smallarc, "shoulder_rotation")[0])
     assert first == again
+
+
+def test_concurrent_calls_are_serialised():
+    """Two Streamlit sessions = two threads on one landmarker. With the
+    lock, concurrent detection and resets neither raise nor reuse a
+    timestamp (VIDEO mode rejects non-increasing timestamps)."""
+    import threading
+
+    frame = np.zeros((64, 64, 3), dtype=np.uint8)
+    errors = []
+
+    def worker(reset_every):
+        try:
+            for i in range(30):
+                pose_estimation.get_pose_landmarks_pair(frame)
+                if reset_every and i % reset_every == 0:
+                    pose_estimation.reset_tracking()
+        except Exception as exc:  # pragma: no cover - the assertion reports it
+            errors.append(exc)
+
+    threads = [threading.Thread(target=worker, args=(r,)) for r in (0, 0, 10)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert errors == []
