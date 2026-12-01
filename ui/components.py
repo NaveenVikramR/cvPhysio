@@ -182,5 +182,6 @@ def history_frame(history: list[dict]) -> pd.DataFrame:
             "not scored": s.get("insufficient_data_reps", 0),
             "good form %": s.get("accuracy_pct"),
             "scoring": s.get("scoring_mode", "absolute"),
+            "input": s.get("input", "webcam"),  # logs from before replays existed were all webcam
         })
     return pd.DataFrame(rows)

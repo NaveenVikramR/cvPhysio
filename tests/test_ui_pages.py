@@ -59,3 +59,72 @@ def test_session_summary_after_stop(workdir):
                "accuracy_pct": 77.8, "failed_rule_counts": {"tempo": 2}, "scoring_mode": "absolute"}
     at = run_page("session", last_session_summary=summary)
     assert any("Session complete" in m.value for m in at.markdown)
+
+
+def _write_clip(path, n=24, fps=24.0):
+    import cv2
+    import numpy as np
+    path.parent.mkdir(parents=True, exist_ok=True)
+    writer = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*"mp4v"), fps, (160, 120))
+    for _ in range(n):
+        writer.write(np.full((120, 160, 3), 90, dtype=np.uint8))
+    writer.release()
+    return path
+
+
+def test_open_source_and_clock_on_a_clip(tmp_path):
+    from ui.sources import CLIP, FrameClock, SourceSpec, open_source, recorded_clips
+    clip = _write_clip(tmp_path / "recordings" / "demo" / "abd_eval_correct_01.mp4")
+    assert recorded_clips(tmp_path / "recordings") == [clip]
+    spec = SourceSpec(CLIP, clip)
+    assert spec.label == "replay:abd_eval_correct_01.mp4"
+    capture, fps, live = open_source(spec)
+    capture.release()
+    assert live is False and abs(fps - 24.0) < 0.5
+    clock = FrameClock(fps, live)
+    stamps = [clock.next() for _ in range(3)]
+    assert stamps == [0.0, 1 / fps, 2 / fps]  # video time, not processing time
+
+
+def test_open_source_rejects_unreadable_clip(tmp_path):
+    from ui.sources import CLIP, SourceSpec, open_source
+    bad = tmp_path / "x.mp4"
+    bad.write_bytes(b"not a video")
+    with pytest.raises(RuntimeError):
+        open_source(SourceSpec(CLIP, bad))
+
+
+def test_replayed_session_is_logged_as_a_replay(workdir):
+    """Full Live-session run on a replayed (person-free) clip: it ends at
+    the end of the file, saves a log tagged as a replay, and shows the
+    summary."""
+    from src.tracking import load_history
+    clip = _write_clip(workdir / "data" / "recordings" / "demo" / "abd_eval_correct_01.mp4")
+    at = run_page("session", session_running=True, voice_on=False,
+                  session_source_kind="Recorded clip", session_source_clip=clip)
+    assert any("Session complete" in m.value for m in at.markdown)
+    replays = [s for s in load_history("p01") if s.get("input", "").startswith("replay:")]
+    assert len(replays) == 1 and replays[0]["input"] == "replay:abd_eval_correct_01.mp4"
+
+
+def test_live_rate_is_measured_not_reported():
+    """A webcam's reported fps (DirectShow: -1) must never reach the scorer."""
+    import time as _time
+    from ui.sources import FrameClock
+    clock = FrameClock(30.0, live=True)
+    assert clock.rate() == 30.0  # too few frames yet: nominal
+    for _ in range(12):
+        clock.next()
+        _time.sleep(0.02)
+    assert 20 < clock.rate() < 60  # ~1/0.02 s per frame, measured
+
+
+def test_open_source_never_returns_non_positive_webcam_fps(monkeypatch):
+    from ui import sources
+
+    class FakeCap:
+        def get(self, _prop):
+            return -1.0
+    monkeypatch.setattr(sources.pose_estimation, "open_webcam", lambda: FakeCap())
+    _cap, fps, live = sources.open_source(sources.SourceSpec(sources.WEBCAM))
+    assert live and fps == 30.0

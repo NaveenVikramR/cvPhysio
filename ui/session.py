@@ -5,7 +5,6 @@ Classifier scoring (--scorer classifier) stays available for comparison."""
 
 from __future__ import annotations
 
-import time
 from collections import Counter
 
 import cv2
@@ -20,6 +19,7 @@ from src.feedback import SpeechFeedback, draw_overlay, message_for_result, rule_
 from src.pipeline import Session, build_smoother, load_classifier_for_live_use
 from src.statuses import RuleStatus
 from src.tracking import DiscardRecord, RepRecord, SessionTracker
+from ui.sources import WEBCAM, FrameClock, open_source, source_picker
 from ui.components import (chip, current_exercise, hero, kpi, load_reference_for, require_patient,
                            verdict_html)
 
@@ -70,7 +70,9 @@ def _summary_view(summary: dict) -> None:
             st.progress(min(1.0, n / max(scored, 1)), text=f"{rule_label(rule)}: {n} of {scored} scored reps")
     elif scored:
         st.success("Every scored rep was within range. Well done.")
-    st.caption(f"Saved to the patient's history ({summary.get('scoring_mode', 'absolute')} scoring).")
+    source = summary.get("input", "webcam")
+    replay = f" Input: replay of {source.removeprefix('replay:')}, labelled as such in the history."         if source.startswith("replay:") else ""
+    st.caption(f"Saved to the patient's history ({summary.get('scoring_mode', 'absolute')} scoring).{replay}")
 
 
 def render(scorer: str) -> None:
@@ -103,10 +105,11 @@ def render(scorer: str) -> None:
     st.markdown(chips, unsafe_allow_html=True)
 
     running = st.session_state.get("session_running", False)
+    source = source_picker("session_source", disabled=running)
     c1, c2, c3, c4 = st.columns([1.2, 1.2, 1.4, 1.2])
     target = c1.number_input("Target reps", min_value=1, max_value=50, value=10, disabled=running)
     c2.toggle("Voice feedback", value=True, key="voice_on")
-    if c3.button("Start session", type="primary", disabled=running, icon=":material/play_arrow:"):
+    if c3.button("Start session", type="primary", disabled=running or source is None, icon=":material/play_arrow:"):
         st.session_state.session_running = True
         st.session_state.pop("last_session_summary", None)
         st.rerun()
@@ -129,19 +132,25 @@ def render(scorer: str) -> None:
         status_slot = st.empty()
         verdict_slot = st.empty()
 
+    if source is None:  # "Recorded clip" chosen but the clip was cleared mid-run
+        st.session_state.session_running = False
+        st.rerun()
     try:
-        capture = pose_estimation.open_webcam()
+        capture, fps, live = open_source(source)
     except RuntimeError as exc:
         st.session_state.session_running = False
-        st.error(f"Could not open the camera: {exc}")
+        st.error(f"Could not open the {'camera' if source.kind == WEBCAM else 'clip'}: {exc}")
         st.stop()
+    if not live:
+        status_slot.markdown(chip(f"Replaying {source.path.name}", "info"), unsafe_allow_html=True)
 
-    fps = capture.get(cv2.CAP_PROP_FPS) or 30.0
     camera_info = {"width": int(capture.get(cv2.CAP_PROP_FRAME_WIDTH)),
                    "height": int(capture.get(cv2.CAP_PROP_FRAME_HEIGHT)), "fps": round(fps, 2)}
     tracker = SessionTracker(user_id=pid, exercise=exercise, camera_info=camera_info,
                              scoring_mode=(rules_config or {}).get("mode", "absolute") if rules_config else "classifier",
-                             reference_name=reference["name"] if reference else None)
+                             reference_name=reference["name"] if reference else None,
+                             input_source=source.label)
+    clock = FrameClock(fps, live)
     pose_estimation.reset_tracking()  # a new session is a new video: no tracking state from earlier use
     session = Session(exercise)
     session.start()
@@ -165,17 +174,18 @@ def render(scorer: str) -> None:
         while st.session_state.get("session_running") and reps < target:
             ok, frame = capture.read()
             if not ok:
-                st.error("Lost the camera feed.")
-                break
+                if live:
+                    st.error("Lost the camera feed.")
+                break  # a replay simply ended: save and summarise like Stop
+            t = clock.next()
             landmarks = pose_estimation.get_pose_landmarks(frame)
-            event, payload, visible, failed = session.process_frame(landmarks, smoother, time.monotonic(),
-                                                                    required_roles)
+            event, payload, visible, failed = session.process_frame(landmarks, smoother, t, required_roles)
             if event == "rep_complete":
                 reps += 1
                 side = Counter(payload["side"]).most_common(1)[0][0]
                 if rules_config is not None:
                     rep = {k: payload[k] for k in ("angle_deg", "elbow_angle_deg", "trunk_lean_deg", "valid_fraction")}
-                    result = rules_module.score_rep(rep, rules_config, fps, reference=reference)
+                    result = rules_module.score_rep(rep, rules_config, clock.rate(), reference=reference)
                     verdict = rules_module.reliable_verdict(result, rules_config)
                     good += verdict["status"] == RuleStatus.PASS.value
                     tracker.add_rep(RepRecord(exercise=exercise, side=side, angle_deg=max(rep["angle_deg"]),
@@ -216,6 +226,8 @@ def render(scorer: str) -> None:
                                                   message=payload["message"]))
 
             status = _status_chip(session, landmarks, visible)
+            if not live:
+                status = chip(f"Replaying {source.path.name}", "info") + status
             if status != last_status:
                 status_slot.markdown(status, unsafe_allow_html=True)
                 last_status = status

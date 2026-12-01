@@ -47,7 +47,7 @@ def render() -> None:
     long["stack_order"] = long["result"].map({"good": 0, "adjust": 1, "not scored": 2})  # good at the bottom
     bars = alt.Chart(long).mark_bar().encode(
         x=alt.X("session:O", title="Session", axis=alt.Axis(labelAngle=0)),
-        y=alt.Y("count:Q", title="Reps", stack=True),
+        y=alt.Y("count:Q", title="Reps", stack=True, axis=alt.Axis(tickMinStep=1, format="d")),
         color=alt.Color("result:N", title=None,
                         scale=alt.Scale(domain=["good", "adjust", "not scored"],
                                         range=[TEAL, "#E4A853", "#B8C4C1"])),

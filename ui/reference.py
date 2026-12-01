@@ -4,9 +4,6 @@ that reference-relative scoring compares every later rep against."""
 
 from __future__ import annotations
 
-import time
-
-import cv2
 import streamlit as st
 
 from src import pose_estimation
@@ -14,6 +11,7 @@ from src import rules as rules_module
 from src.feature_extraction import EXERCISES
 from src.feedback import draw_overlay
 from src.pipeline import Session, build_smoother
+from ui.sources import WEBCAM, FrameClock, open_source, source_picker
 from ui.components import chip, current_exercise, hero, kpi, load_reference_for, nice_time, require_patient
 
 
@@ -45,12 +43,14 @@ def render() -> None:
         st.caption("Recording again replaces this reference.")
 
     recording = st.session_state.get("reference_recording", False)
+    source = source_picker("reference_source", disabled=recording)
     c1, c2, c3 = st.columns([1.2, 1.4, 1.2])
     k = int(c1.number_input("Reps to capture", min_value=2, max_value=10, value=rules_module.DEFAULT_REFERENCE_K,
                             disabled=recording))
-    if c2.button("Start recording", type="primary", disabled=recording, icon=":material/fiber_manual_record:"):
+    if c2.button("Start recording", type="primary", disabled=recording or source is None, icon=":material/fiber_manual_record:"):
         st.session_state.reference_recording = True
         st.session_state.pop("reference_saved", None)
+        st.session_state.pop("reference_note", None)
         st.rerun()
     if c3.button("Cancel", disabled=not recording, icon=":material/close:"):
         st.session_state.reference_recording = False
@@ -59,18 +59,23 @@ def render() -> None:
     if not recording:
         if st.session_state.get("reference_saved"):
             st.success(st.session_state.reference_saved)
+        if st.session_state.get("reference_note"):
+            st.warning(st.session_state.reference_note)
         return
 
     video_col, side_col = st.columns([3, 2], gap="large")
     frame_slot = video_col.empty()
     status_slot = side_col.empty()
+    if source is None:
+        st.session_state.reference_recording = False
+        st.rerun()
     try:
-        capture = pose_estimation.open_webcam()
+        capture, fps, live = open_source(source)
     except RuntimeError as exc:
         st.session_state.reference_recording = False
-        st.error(f"Could not open the camera: {exc}")
+        st.error(f"Could not open the {'camera' if source.kind == WEBCAM else 'clip'}: {exc}")
         st.stop()
-    fps = capture.get(cv2.CAP_PROP_FPS) or 30.0
+    clock = FrameClock(fps, live)
     pose_estimation.reset_tracking()
     session = Session(exercise)
     session.start()
@@ -81,10 +86,14 @@ def render() -> None:
         while st.session_state.get("reference_recording") and len(collected) < k:
             ok, frame = capture.read()
             if not ok:
-                st.error("Lost the camera feed.")
+                if live:
+                    st.error("Lost the camera feed.")
+                else:
+                    st.session_state.reference_note = (f"The clip ended after {len(collected)} of {k} reps, "
+                                                       "so nothing was saved. Choose a longer clip or fewer reps.")
                 break
             landmarks = pose_estimation.get_pose_landmarks(frame)
-            event, payload, visible, _failed = session.process_frame(landmarks, smoother, time.monotonic(),
+            event, payload, visible, _failed = session.process_frame(landmarks, smoother, clock.next(),
                                                                      required_roles)
             if event == "rep_complete":
                 collected.append({key: payload[key] for key in ("angle_deg", "elbow_angle_deg", "trunk_lean_deg")})
@@ -106,7 +115,7 @@ def render() -> None:
         st.session_state.reference_recording = False
 
     if len(collected) >= k:
-        reference = rules_module.build_reference(f"{pid}_{exercise}", exercise, collected, fps,
+        reference = rules_module.build_reference(f"{pid}_{exercise}", exercise, collected, clock.rate(),
                                                  elbow_target_deg=rules_module.elbow_target_for(
                                                      rules_module.load_config(exercise)))
         rules_module.save_reference(reference)  # data/references/<pid>_<exercise>.json == reference_path()

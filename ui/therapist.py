@@ -56,7 +56,8 @@ def fault_breakdown(pid: str, exercise: str, config: dict) -> None:
         fdf = pd.DataFrame([{"rule": rule_label(r) + (" (experimental)" if r in experimental else ""),
                              "reps": n, "share": n / scored if scored else 0} for r, n in counts.items()])
         chart = alt.Chart(fdf).mark_bar(color=TEAL).encode(
-            x=alt.X("reps:Q", title=f"Reps failing this rule (of {scored} scored)"),
+            x=alt.X("reps:Q", title=f"Reps failing this rule (of {scored} scored)",
+                    axis=alt.Axis(tickMinStep=1, format="d")),  # whole reps, no 0.1 ticks
             y=alt.Y("rule:N", sort="-x", title=None),
             tooltip=["rule", "reps", alt.Tooltip("share:Q", format=".0%")])
         st.altair_chart(chart.properties(height=40 * len(fdf) + 30), width="stretch")
