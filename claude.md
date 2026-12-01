@@ -2,8 +2,11 @@
 
 ## What this is
 Real-time webcam-based rehabilitation coach. Pose estimation → joint angle
-computation → correctness classification → feedback. University semester
-project, Review 2 stage — design is finalized, implementation just starting.
+computation → correctness scoring → feedback. University semester project,
+past Review 3: the full live pipeline is implemented and tested, and the
+REHAB24-6 benchmark has been run. Remaining work is evaluation on our own
+recorded clips (docs/recording_protocol.md, scripts/evaluate_own_clips.py)
+and the final report.
 
 ## Scope (do not expand without asking)
 Exactly two exercises, matching UI-PRMD's official names:
@@ -16,10 +19,25 @@ squats/lunges/leg raises back in.
 ## Architecture (6 modules, do not restructure)
 1. Video Capture & Pose Estimation — src/pose_estimation.py — MediaPipe Pose
 2. Biomechanical Feature Extraction — src/feature_extraction.py — joint angles
-3. Correctness Classification — src/classifier.py — Random Forest on UI-PRMD
+3. Correctness Classification — src/rules.py (default: rule-based scorer,
+   absolute or reference-relative, per-exercise rule sets) and
+   src/classifier.py (Random Forest on UI-PRMD, kept as `--scorer
+   classifier`; shown to be biased on live webcam reps)
 4. Real-Time Feedback Engine — src/feedback.py — visual overlay + TTS
 5. Progress Tracking — src/tracking.py — session logs
 6. UI — app.py — Streamlit
+Shared live orchestration (RepDetector, process_frame, Session) lives in
+src/pipeline.py; app.py and every script import it from there.
+
+## Current status (update when this changes)
+- Both exercises have a rules config. Abduction is benchmarked on
+  REHAB24-6; rotation (config/exercises/shoulder_rotation.json) is
+  provisional and unvalidated — its angle depends on MediaPipe depth.
+- Every threshold is a developer placeholder; none is physiotherapist-set.
+- REHAB24-6 data, the landmark cache and results/ are gitignored — numbers
+  in commit messages must be re-produced by running the scripts, per the
+  hard rules below.
+- Known issues and resolved ones: docs/open_questions.md.
 
 ## Dataset
 UI-PRMD (https://webpages.uidaho.edu/ui-prmd/) — 10 subjects, each movement

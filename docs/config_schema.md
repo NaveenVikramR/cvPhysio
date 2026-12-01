@@ -1,21 +1,22 @@
 # Config schema
 
 Every key in `config/exercises/shoulder_abduction.json`,
+`config/exercises/shoulder_rotation.json`,
 `config/exercises/benchmarks/rehab24_abduction.json`,
+`config/exercises/benchmarks/rehab24_abduction_reference.json`,
 `config/smoothing.json`, and `config/pose.json`, as they exist on disk
 today. "Where read" cites the exact call site found via `grep` over
 `src/`, `app.py`, and `scripts/`.
 
 ## config/exercises/shoulder_abduction.json
 
-No `config/exercises/shoulder_rotation.json` (or any other exercise)
-exists — `src.rules.load_config()` raises `FileNotFoundError` for any
-exercise but `shoulder_abduction`. This file is the **only** rules
-config in the repo.
+One of two live rules configs (see `shoulder_rotation.json` below).
+`src.rules.load_config()` raises `FileNotFoundError` for any other
+exercise.
 
 | Key | Type | Unit | Meaning | Current value | Provisional? | Where read |
 |---|---|---|---|---|---|---|
-| `exercise` | string | — | which exercise this file is for | `"shoulder_abduction"` | not marked | **Not read by any code** — purely descriptive. |
+| `exercise` | string | — | which exercise this file is for; selects the rule set | `"shoulder_abduction"` | not marked | `src/rules.py` `config_exercise()` (missing key = `shoulder_abduction`). |
 | `notice` | string | — | human-readable disclaimer that every value below is a placeholder | (long string) | not marked (it IS the provisional notice) | **Not read by any code.** |
 | `target_peak_deg.value` | number | degrees | the abduction angle (hip-shoulder-elbow) a rep's peak should reach | `90` | yes | `src/rules.py` `score_rep()` via `_value(config, "target_peak_deg")`. |
 | `tolerance_deg.value` | number | degrees | +/- allowed around `target_peak_deg` for the `peak_angle` rule | `15` | yes | `src/rules.py` `score_rep()`. |
@@ -36,6 +37,40 @@ Every `*_deg`/`*_s`/`min_valid_fraction` value above is explicitly
 marked `"status": "provisional"` in the file (the `status` field was
 omitted from the table above per-row since it's identical for all of
 them: `"provisional"`).
+
+## config/exercises/shoulder_rotation.json
+
+Same `{"value": ..., "status": "provisional"}` wrapper. `"exercise":
+"shoulder_rotation"` selects the rotation rule set in `src/rules.py`
+(`rotation_range`, `elbow_bent`, `trunk_lean`, `tempo`). **Not validated
+on any data** — the rotation angle depends on MediaPipe's depth
+estimate; the file's `notice` says so.
+
+| Key | Unit | Meaning | Current value |
+|---|---|---|---|
+| `min_rotation_range_deg` | degrees | minimum arc (max − min of the rotation angle) over one rep — `rotation_range` rule, absolute mode | `40` |
+| `elbow_target_deg` | degrees | elbow angle the exercise is performed at | `90` |
+| `elbow_tolerance_deg` | degrees | max allowed \|elbow − target\| anywhere in the rep — `elbow_bent` rule, absolute mode | `25` |
+| `max_trunk_lean_deg`, `tempo_min_s`, `tempo_max_s`, `cue_cooldown_s`, `min_valid_fraction` | — | same meaning as in the abduction config | `15`, `1.0`, `6.0`, `8`, `0.7` |
+| `tol_range_deg` | degrees | reference_relative: allowed shortfall below the reference's median arc | `15` |
+| `tol_elbow_dev_deg` | degrees | reference_relative: allowed elbow drift beyond the reference's median drift | `10` |
+| `tol_trunk_deg`, `tol_tempo_frac` | degrees / fraction | reference_relative: same meaning as for abduction | `5`, `0.3` |
+| `cues.{rotation_range,elbow_bent,trunk_lean,tempo,insufficient_data}` | — | cue text per rule | (strings) |
+
+Every rules config has a `mode` key that is optional (`"absolute"` if
+missing). The live configs currently have no `mode` key.
+
+## config/exercises/benchmarks/rehab24_abduction_reference.json
+
+`"mode": "reference_relative"`, built by
+`scripts/derive_reference_tolerances.py`. Each `tol_*` entry is
+`max(derived p95, floor)`, where the floors are
+`src.rules.TOLERANCE_FLOORS` (provisional engineering minimums, about
+the size of MediaPipe angle noise). Each entry records `derived_p95`,
+`floor` and `status` (`"derived"`, or `"derived_floored"` when the floor
+was applied). `floors_applied` records the commit that last ran
+`--floors-only`. The absolute keys are a fallback copied from
+`rehab24_abduction.json`.
 
 ## config/exercises/benchmarks/rehab24_abduction.json
 
