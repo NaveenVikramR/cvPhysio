@@ -18,17 +18,24 @@ import cv2
 import pandas as pd
 import streamlit as st
 
+from src import clip_recorder
 from src import rules as rules_module
 from src.classifier import is_within_correct_range
-from src.feature_extraction import EXERCISES, extract_rep_features
-from src.feedback import SpeechFeedback, draw_overlay, message_for_result, message_for_rules_result
+from src.feature_extraction import EXERCISES, MIN_VISIBILITY, extract_rep_features, select_side
+from src.feedback import (
+    LANDMARK_LABELS,
+    SpeechFeedback,
+    draw_overlay,
+    message_for_result,
+    message_for_rules_result,
+)
 from src.pipeline import (
     MODELS_DIR,
     Session,
     build_smoother,
     load_classifier_for_live_use,
 )
-from src.pose_estimation import get_pose_landmarks, open_webcam
+from src.pose_estimation import get_pose_landmarks, get_pose_landmarks_pair, open_webcam
 from src.statuses import RuleStatus
 from src.tracking import DiscardRecord, RepRecord, SessionTracker
 
@@ -185,6 +192,256 @@ def run_headless(video_path: str, exercise: str, scorer: str, span: tuple[int, i
         print("No completed reps detected in this clip.")
 
 
+WATCHED_FOR_FRAMING = [13, 14, 15, 16]  # both elbows and wrists: warn if either leaves the frame
+PREVIEW_WIDTH = 640
+# After Start, recording begins once framing has passed continuously for
+# this long -- so someone recording themselves can press Start at the
+# laptop and then walk back into position.
+ARM_HOLD_S = 1.0
+
+
+def release_clip_recorder() -> None:
+    """Close the record-mode camera (if open) so another mode can use it."""
+    recorder = st.session_state.pop("clip_recorder", None)
+    if recorder is not None:
+        result = recorder.close()
+        if result is not None:  # left the mode mid-take: don't keep a half clip
+            Path(result.path).unlink(missing_ok=True)
+        st.session_state.pop("clip_take", None)
+    st.session_state.pop("clip_armed", None)
+
+
+def framing_for_frame(frame, exercise: str):
+    """Run pose once on `frame` and check framing on the image-space
+    landmarks: the active side's landmarks the exercise's rules need
+    must clear the 0.5 visibility gate and be inside the image; any
+    elbow/wrist leaving the image is a warning."""
+    normalized, _world = get_pose_landmarks_pair(frame)
+    required = []
+    if normalized is not None:
+        side = select_side(normalized)
+        required = sorted(side[role] for role in rules_module.required_joint_roles(exercise))
+    result = clip_recorder.check_framing(normalized, required, WATCHED_FOR_FRAMING, labels=LANDMARK_LABELS,
+                                         min_visibility=MIN_VISIBILITY)
+    return result, normalized
+
+
+def draw_framing_preview(frame, normalized, framing, recording_s: float | None):
+    """Downscaled preview copy with landmark dots and status text. The
+    recorded file never sees this; it gets the raw frames."""
+    h, w = frame.shape[:2]
+    scale = PREVIEW_WIDTH / w
+    preview = cv2.resize(frame, (PREVIEW_WIDTH, int(h * scale)))
+    ph, pw = preview.shape[:2]
+    if normalized is not None:
+        for i in (11, 12, 13, 14, 15, 16, 23, 24):
+            x, y, _z, vis = normalized[i]
+            bad = vis < MIN_VISIBILITY or i in framing.out_of_frame or i in framing.low_visibility
+            cv2.circle(preview, (int(x * pw), int(y * ph)), 5, (0, 0, 220) if bad else (0, 200, 0), -1)
+    if recording_s is not None:
+        cv2.circle(preview, (pw - 90, 25), 9, (0, 0, 230), -1)
+        cv2.putText(preview, f"REC {recording_s:4.0f}s", (pw - 75, 32), cv2.FONT_HERSHEY_SIMPLEX, 0.6,
+                    (0, 0, 230), 2, cv2.LINE_AA)
+    return draw_overlay(preview, "Framing OK" if framing.ready and not framing.out_of_frame
+                        else "Check framing", True if framing.ready and not framing.out_of_frame else None)
+
+
+def record_clips_ui(exercise: str, subject_raw: str) -> None:
+    """'Record evaluation clips' mode: walks through clip_recorder's shot
+    list for `exercise`, records raw camera frames to data/recordings/
+    <subject>/<protocol filename>.mp4 and upserts data/own_manifest.csv."""
+    st.subheader("Record evaluation clips")
+    st.caption("Guided shot list from docs/recording_protocol.md. Each clip is saved as raw camera "
+               "frames (no overlay) under data/recordings/<subject>/ and gets a row in "
+               "data/own_manifest.csv for scripts/evaluate_own_clips.py. Record everything for one "
+               "subject in one sitting, same spot and lighting.")
+    try:
+        subject = clip_recorder.sanitize_subject(subject_raw)
+    except ValueError as exc:
+        st.error(str(exc))
+        st.stop()
+    st.write(f"Subject id: **{subject}** (from the User ID field above)")
+    setup_notes = st.text_input(
+        "Setup notes for this sitting (camera, distance, lighting, clothing)",
+        key="clip_setup_notes", placeholder="e.g. laptop webcam, 2.0 m, overhead light, dark t-shirt short sleeves")
+
+    shots = clip_recorder.shot_list(exercise)
+    take = st.session_state.get("clip_take")  # the take being recorded right now, if any
+    armed = st.session_state.get("clip_armed")  # Start pressed, waiting for framing to pass
+    recording = take is not None
+    busy = recording or armed is not None
+    done = clip_recorder.recorded_shot_keys(exercise, subject)
+
+    # Current shot: remembered per exercise; starts at the first not-yet-recorded one.
+    idx_key = f"clip_idx_{exercise}_{subject}"
+    if idx_key not in st.session_state:
+        st.session_state[idx_key] = next((i for i, s in enumerate(shots) if s.key not in done), 0)
+
+    st.progress(len(done & {s.key for s in shots}) / len(shots),
+                text=f"{len(done & {s.key for s in shots})}/{len(shots)} clips recorded for {EXERCISES[exercise]}")
+    labels = [f"{'✅' if s.key in done else '⬜'} {i + 1}. {s.role} / {s.intended} ({s.reps} reps)"
+              for i, s in enumerate(shots)]
+    chosen = st.radio("Shot list (click to jump to a clip)", labels, index=st.session_state[idx_key],
+                      disabled=busy)
+    st.session_state[idx_key] = labels.index(chosen)
+
+    nav1, nav2, _ = st.columns([1, 1, 3])
+    if nav1.button("◀ Previous", disabled=busy or st.session_state[idx_key] == 0):
+        st.session_state[idx_key] -= 1
+        st.rerun()
+    if nav2.button("Skip ▶", disabled=busy or st.session_state[idx_key] == len(shots) - 1):
+        st.session_state[idx_key] += 1
+        st.rerun()
+
+    pending = take or armed
+    shot = pending["shot"] if pending else shots[st.session_state[idx_key]]
+    path = pending["path"] if pending else clip_recorder.clip_path(exercise, subject, shot)
+    with st.container(border=True):
+        c1, c2, c3 = st.columns(3)
+        c1.metric("Role", shot.role)
+        c2.metric("Intended label", shot.intended)
+        c3.metric("Reps", shot.reps)
+        st.markdown(f"**How to do it:** {shot.instruction}")
+        if shot.expected_rule:
+            st.caption(f"Expected to fail the `{shot.expected_rule}` rule.")
+        st.caption(f"File: `{path.as_posix()}`")
+        if shot.key in done and not busy:
+            st.info("Already recorded. Recording again replaces the file and its manifest row.")
+
+    # --- camera ---------------------------------------------------------
+    recorder = st.session_state.get("clip_recorder")
+    cam1, cam2 = st.columns(2)
+    if cam1.button("Open camera", disabled=recorder is not None):
+        try:
+            capture, info = clip_recorder.open_recording_camera()
+        except RuntimeError as exc:
+            st.error(f"Could not open the camera: {exc}")
+            st.stop()
+        recorder = clip_recorder.ClipRecorder(capture)
+        recorder.start()
+        recorder.wait_for_frames(30, timeout_s=10.0)  # ~1 s of frames for a first fps reading
+        st.session_state.clip_recorder = recorder
+        st.session_state.clip_camera_info = info
+    if cam2.button("Close camera", disabled=recorder is None or busy):
+        release_clip_recorder()
+        recorder = None
+
+    if recorder is None:
+        st.info("Open the camera to see the preview and framing check.")
+        return
+    if recorder.error and not recording:
+        st.error(f"{recorder.error} Close and reopen the camera.")
+        return
+
+    frame, _ = recorder.latest()
+    if frame is not None:
+        fh, fw = frame.shape[:2]
+        fps_now = recorder.measured_fps()
+        st.caption(f"Camera format: {fw}x{fh}, measured {fps_now:.1f} fps"
+                   if fps_now else f"Camera format: {fw}x{fh}, fps not measured yet")
+        warning = clip_recorder.format_warning(fw, fh, fps_now)
+        if warning:
+            st.warning(warning)
+
+    # --- record controls ------------------------------------------------
+    r1, r2, r3 = st.columns(3)
+    start_clicked = r1.button("⏺ Start recording", type="primary", disabled=busy)
+    stop_clicked = r2.button("⏹ Stop and save", disabled=not recording)
+    discard_clicked = r3.button("Cancel / discard take", disabled=not busy)
+    st.caption(f"Start arms the take: recording begins by itself once the framing check has passed for "
+               f"{ARM_HOLD_S:.0f} s, with a spoken cue, so you can press Start and then walk into position. "
+               "After the last rep, hold still at rest for a moment before walking back to press Stop.")
+
+    if start_clicked:
+        st.session_state.clip_armed = {"shot": shot, "path": path, "exercise": exercise,
+                                       "subject": subject, "ok_since": None}
+        st.rerun()  # redraw with the armed-state buttons
+
+    if stop_clicked and recording:
+        result = recorder.stop_recording()
+        st.session_state.pop("clip_take")
+        notes = "; ".join(part for part in [
+            setup_notes.strip(), result.summary(),
+            f"recorded {time.strftime('%Y-%m-%d %H:%M:%S')}",
+        ] if part)
+        clip_recorder.upsert_manifest_row(
+            clip_recorder.manifest_row(take["exercise"], take["subject"], take["shot"], take["path"], notes))
+        msgs = [f"Saved `{result.path.as_posix()}`: {result.summary()}. Manifest row written."]
+        if result.fps_mismatch:
+            msgs.append(f"WARNING: frames arrived at {result.measured_fps:.2f} fps but the file header says "
+                        f"{result.header_fps:.2f} fps, so it will play back at the wrong speed. Re-record it.")
+        if result.dropped_frames:
+            msgs.append(f"WARNING: {result.dropped_frames} frames were dropped (the disk writer fell behind). "
+                        "Re-record it.")
+        st.session_state.clip_last_result = msgs
+        # Move on to the next clip that still needs recording.
+        done = clip_recorder.recorded_shot_keys(exercise, subject)
+        current = st.session_state[idx_key]
+        order = list(range(current + 1, len(shots))) + list(range(0, current + 1))
+        st.session_state[idx_key] = next((i for i in order if shots[i].key not in done), current)
+        st.rerun()
+
+    if discard_clicked and busy:
+        if recording:
+            recorder.discard_recording()
+            st.session_state.pop("clip_take")
+            st.session_state.clip_last_result = ["Take discarded; nothing saved and the manifest is unchanged."]
+        else:
+            st.session_state.pop("clip_armed")
+            st.session_state.clip_last_result = ["Start cancelled; nothing was recorded."]
+        st.rerun()
+
+    for msg in st.session_state.pop("clip_last_result", []):
+        (st.warning if msg.startswith("WARNING") else st.success)(msg)
+    if len(done & {s.key for s in shots}) == len(shots):
+        st.success(f"All {len(shots)} {EXERCISES[exercise]} clips are recorded for {subject}. Run "
+                   f"`python scripts/evaluate_own_clips.py --exercise {exercise} --subject {subject}`.")
+
+    # --- live preview + framing check (runs until the next button click) -
+    frame_slot = st.empty()
+    status_slot = st.empty()
+    last_idx = -1
+    while True:
+        if recorder.error:
+            status_slot.error(f"{recorder.error} The take in progress will be saved up to this point "
+                              "when you press Stop." if recording else recorder.error)
+            break
+        frame, idx = recorder.latest()
+        if frame is None or idx == last_idx:
+            time.sleep(0.005)
+            continue
+        last_idx = idx
+        framing, normalized = framing_for_frame(frame, exercise)
+        now = time.monotonic()
+        if armed is not None:
+            if not framing.ready:
+                armed["ok_since"] = None
+            elif armed["ok_since"] is None:
+                armed["ok_since"] = now
+            elif now - armed["ok_since"] >= ARM_HOLD_S:
+                header_fps = recorder.start_recording(path)
+                st.session_state.clip_take = {**armed, "started": now, "header_fps": header_fps}
+                st.session_state.pop("clip_armed")
+                if "clip_speech" not in st.session_state:
+                    st.session_state.clip_speech = SpeechFeedback()
+                st.session_state.clip_speech.speak(f"Recording. Do {shot.reps} reps.")
+                st.rerun()  # redraw with the recording-state buttons
+        elapsed = now - take["started"] if recording else None
+        frame_slot.image(draw_framing_preview(frame, normalized, framing, elapsed), channels="BGR")
+        if recording:
+            prefix = f"Recording {shot.role}/{shot.intended}: do {shot.reps} reps, then press Stop. "
+        elif armed is not None:
+            prefix = "Armed: recording starts once the framing check has passed for 1 s. "
+        else:
+            prefix = ""
+        if framing.ready and not framing.out_of_frame:
+            status_slot.success(prefix + "Framing OK: required landmarks visible and in frame.")
+        elif framing.ready:
+            status_slot.warning(prefix + framing.message)
+        else:
+            status_slot.error(prefix + framing.message)
+
+
 if __name__ == "__main__":
     ARGS = parse_args()
 
@@ -198,9 +455,15 @@ if __name__ == "__main__":
     exercise_label = st.selectbox("Exercise", list(EXERCISES.values()))
     exercise = next(key for key, label in EXERCISES.items() if label == exercise_label)
     user_id = st.text_input("User ID", value="demo")
-    ui_mode = st.radio("Mode", ["Score a session", "Record reference"])
+    ui_mode = st.radio("Mode", ["Score a session", "Record reference", "Record evaluation clips"])
 
-    if ui_mode == "Score a session":
+    if ui_mode != "Record evaluation clips":
+        release_clip_recorder()  # free the camera the record mode may still hold
+
+    if ui_mode == "Record evaluation clips":
+        record_clips_ui(exercise, user_id)
+
+    elif ui_mode == "Score a session":
         classifier = None
         correct_feature_ranges = None
         rules_config = None

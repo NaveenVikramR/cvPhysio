@@ -105,7 +105,7 @@ camera access to begin with:
 | `data/references/<name>.json` | Only `reference_relative` scoring mode | Created by recording a reference: Streamlit's "Record reference" mode, or `src.rules.build_reference()`/`save_reference()` programmatically -- see `docs/figures/reference_relative_scoring.mmd` |
 | `logs/*.csv`, `logs/*.summary.json` | Nothing -- these are session **output**, written by `SessionTracker.save()` | Created automatically each session; nothing to provide |
 | `results/*` | Nothing -- these are diagnostic/benchmark script **output** | Created automatically when you run a `scripts/*.py` diagnostic |
-| `data/clips_manifest.csv`, `data/own_manifest.csv` | Only `scripts/evaluate_rules.py` / `scripts/evaluate_own_clips.py` | You create these yourself, from the templates described in their own docstrings / `docs/recording_protocol.md` |
+| `data/clips_manifest.csv`, `data/own_manifest.csv` | Only `scripts/evaluate_rules.py` / `scripts/evaluate_own_clips.py` | `data/own_manifest.csv` and the clips it lists (`data/recordings/<subject>/`) are written by the app's "Record evaluation clips" mode (see `docs/recording_protocol.md`); `data/clips_manifest.csv` you create yourself, from the template in `scripts/evaluate_rules.py`'s docstring |
 | `data/rehab24_6/`, `data/rehab24_manifest.csv`, `data/rehab24_subject_split.json` | Only the REHAB24-6 benchmark scripts (`scripts/benchmark_rehab24.py` and friends) | `scripts/download_rehab24.py` + `scripts/build_rehab24_manifest.py` (requires a REHAB24-6 dataset license from its authors -- not redistributed here) |
 
 Everything else the app needs at runtime (`config/*.json`, including
