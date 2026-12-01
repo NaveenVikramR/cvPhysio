@@ -20,5 +20,5 @@ if not exist "models\pose_landmarker_lite.task" (
   exit /b 1
 )
 
-echo [cvPhysio] Starting... the app opens in your browser at http://localhost:8501
+echo [cvPhysio] Starting... the app opens in your browser (default http://localhost:8501)
 ".venv\Scripts\python.exe" -m streamlit run app.py --server.headless false %*
