@@ -12,7 +12,6 @@ import argparse
 import subprocess
 import sys
 import time
-from collections import Counter
 from pathlib import Path
 
 import cv2
@@ -22,23 +21,18 @@ import streamlit as st
 from src import clip_qc, clip_recorder
 from src import rules as rules_module
 from src.classifier import is_within_correct_range
-from src.feature_extraction import EXERCISES, MIN_VISIBILITY, extract_rep_features, select_side
-from src.feedback import (
-    LANDMARK_LABELS,
-    SpeechFeedback,
-    draw_overlay,
-    message_for_result,
-    message_for_rules_result,
-)
+from src.feature_extraction import EXERCISES, extract_rep_features
+from src.feedback import SpeechFeedback, message_for_rules_result
 from src.pipeline import (
     MODELS_DIR,
     Session,
     build_smoother,
     load_classifier_for_live_use,
 )
-from src.pose_estimation import get_pose_landmarks, get_pose_landmarks_pair, open_webcam
+from src.pose_estimation import get_pose_landmarks
 from src.statuses import RuleStatus
-from src.tracking import DiscardRecord, RepRecord, SessionTracker
+from ui.camera import draw_framing_preview, framing_for_frame
+from ui.components import hero, inject_css, sidebar_context
 
 CLASSIFIER_WARNING = (
     "WARNING: --scorer classifier was trained on UI-PRMD Kinect recordings, "
@@ -193,8 +187,6 @@ def run_headless(video_path: str, exercise: str, scorer: str, span: tuple[int, i
         print("No completed reps detected in this clip.")
 
 
-WATCHED_FOR_FRAMING = [13, 14, 15, 16]  # both elbows and wrists: warn if either leaves the frame
-PREVIEW_WIDTH = 640
 # After Start, recording begins once framing has passed continuously for
 # this long -- so someone recording themselves can press Start at the
 # laptop and then walk back into position.
@@ -275,41 +267,6 @@ def finished_checks_to_announce():
             job["announced"] = True
             out.append((clip, job, clip_qc.load_result(clip)))
     return out
-
-
-def framing_for_frame(frame, exercise: str):
-    """Run pose once on `frame` and check framing on the image-space
-    landmarks: the active side's landmarks the exercise's rules need
-    must clear the 0.5 visibility gate and be inside the image; any
-    elbow/wrist leaving the image is a warning."""
-    normalized, _world = get_pose_landmarks_pair(frame)
-    required = []
-    if normalized is not None:
-        side = select_side(normalized)
-        required = sorted(side[role] for role in rules_module.required_joint_roles(exercise))
-    result = clip_recorder.check_framing(normalized, required, WATCHED_FOR_FRAMING, labels=LANDMARK_LABELS,
-                                         min_visibility=MIN_VISIBILITY)
-    return result, normalized
-
-
-def draw_framing_preview(frame, normalized, framing, recording_s: float | None):
-    """Downscaled preview copy with landmark dots and status text. The
-    recorded file never sees this; it gets the raw frames."""
-    h, w = frame.shape[:2]
-    scale = PREVIEW_WIDTH / w
-    preview = cv2.resize(frame, (PREVIEW_WIDTH, int(h * scale)))
-    ph, pw = preview.shape[:2]
-    if normalized is not None:
-        for i in (11, 12, 13, 14, 15, 16, 23, 24):
-            x, y, _z, vis = normalized[i]
-            bad = vis < MIN_VISIBILITY or i in framing.out_of_frame or i in framing.low_visibility
-            cv2.circle(preview, (int(x * pw), int(y * ph)), 5, (0, 0, 220) if bad else (0, 200, 0), -1)
-    if recording_s is not None:
-        cv2.circle(preview, (pw - 90, 25), 9, (0, 0, 230), -1)
-        cv2.putText(preview, f"REC {recording_s:4.0f}s", (pw - 75, 32), cv2.FONT_HERSHEY_SIMPLEX, 0.6,
-                    (0, 0, 230), 2, cv2.LINE_AA)
-    return draw_overlay(preview, "Framing OK" if framing.ready and not framing.out_of_frame
-                        else "Check framing", True if framing.ready and not framing.out_of_frame else None)
 
 
 def record_clips_ui(exercise: str, subject_raw: str) -> None:
@@ -545,271 +502,30 @@ if __name__ == "__main__":
         run_headless(ARGS.video, ARGS.exercise, ARGS.scorer, tuple(ARGS.span) if ARGS.span else None, ARGS.reference)
         raise SystemExit(0)
 
-    st.set_page_config(page_title="cvPhysio", layout="centered")
-    st.title("cvPhysio — AI Rehabilitation Coach")
+    st.set_page_config(page_title="cvPhysio", page_icon=":material/accessibility_new:", layout="wide")
+    inject_css()
+    st.session_state.scorer = ARGS.scorer
+    sidebar_context()
 
-    exercise_label = st.selectbox("Exercise", list(EXERCISES.values()))
-    exercise = next(key for key, label in EXERCISES.items() if label == exercise_label)
-    user_id = st.text_input("User ID", value="demo")
-    ui_mode = st.radio("Mode", ["Score a session", "Record reference", "Record evaluation clips"])
+    def dev_tools_page() -> None:
+        hero("Developer tools: record evaluation clips",
+             "Guided recording of the evaluation shot list (docs/recording_protocol.md). Not part of the "
+             "patient workflow.")
+        subject = st.text_input("Subject ID for the recordings", value=st.session_state.get("patient_id") or "demo")
+        record_clips_ui(st.session_state.get("exercise", "shoulder_abduction"), subject)
 
-    if ui_mode != "Record evaluation clips":
-        release_clip_recorder()  # free the camera the record mode may still hold
-
-    if ui_mode == "Record evaluation clips":
-        record_clips_ui(exercise, user_id)
-
-    elif ui_mode == "Score a session":
-        classifier = None
-        correct_feature_ranges = None
-        rules_config = None
-        if ARGS.scorer == "classifier":
-            st.warning(CLASSIFIER_WARNING)
-            try:
-                classifier, correct_feature_ranges = load_classifier_for_live_use(exercise)
-            except RuntimeError as exc:
-                st.error(str(exc))
-                st.stop()
-            if classifier is None:
-                st.warning(f"No trained model at {MODELS_DIR / f'{exercise}.pkl'} — showing pose and angle only, no correctness label.")
-        else:
-            try:
-                rules_config = rules_module.load_config(exercise)
-            except FileNotFoundError as exc:
-                st.error(str(exc))
-                st.stop()
-
-        # Per-patient reference, chosen at session start (before Start is
-        # pressed) -- only meaningful for --scorer rules, and only takes
-        # effect if rules_config["mode"] == "reference_relative"; score_rep()
-        # itself ignores it otherwise, so picking one is always safe.
-        reference = None
-        if ARGS.scorer == "rules":
-            reference_dir = Path("data/references")
-            reference_files = sorted(reference_dir.glob("*.json")) if reference_dir.exists() else []
-            reference_choice = st.selectbox("Patient reference (optional)", ["None"] + [f.stem for f in reference_files])
-            if reference_choice != "None":
-                reference = rules_module.load_reference(reference_dir / f"{reference_choice}.json")
-                st.info(f"Using reference '{reference_choice}' (k_reps={reference['k_reps']}, "
-                        f"config mode={rules_config.get('mode', 'absolute')!r})")
-
-        if "running" not in st.session_state:
-            st.session_state.running = False
-
-        col1, col2 = st.columns(2)
-        if col1.button("Start session"):
-            st.session_state.running = True
-        if col2.button("Stop session"):
-            st.session_state.running = False
-
-        frame_slot = st.empty()
-        status_slot = st.empty()
-
-        if st.session_state.running:
-            try:
-                capture = open_webcam()
-            except RuntimeError as exc:
-                st.error(f"Could not open the camera: {exc}")
-                st.session_state.running = False
-                st.stop()
-            fps = capture.get(cv2.CAP_PROP_FPS) or 30.0
-            camera_info = {
-                "width": int(capture.get(cv2.CAP_PROP_FRAME_WIDTH)),
-                "height": int(capture.get(cv2.CAP_PROP_FRAME_HEIGHT)),
-                "fps": round(fps, 2),
-            }
-            tracker = SessionTracker(user_id=user_id, exercise=exercise, camera_info=camera_info)
-            session = Session(exercise)
-            session.start()  # "Start session" button already gated entry into this block -- begin calibrating now
-            smoother = build_smoother()
-            required_roles = rules_module.required_joint_roles(exercise) if rules_config else None
-            speech = SpeechFeedback()
-            cue_cooldown = rules_module.CueCooldown(rules_config["cue_cooldown_s"]["value"]) if rules_config else None
-            rep_count = 0
-            last_message = "Ready — begin your repetition."
-            last_is_correct = None
-            try:
-                while st.session_state.running:
-                    ok, frame = capture.read()
-                    if not ok:
-                        st.error("Could not read from camera.")
-                        break
-
-                    landmarks = get_pose_landmarks(frame)
-                    t = time.monotonic()  # live webcam: real arrival time, not an assumed fixed rate
-                    event, payload, visible, failed = session.process_frame(landmarks, smoother, t, required_roles)
-
-                    if event == "rep_complete":
-                        rep_count += 1
-                        if ARGS.scorer == "rules":
-                            rep = {
-                                "angle_deg": payload["angle_deg"],
-                                "elbow_angle_deg": payload["elbow_angle_deg"],
-                                "trunk_lean_deg": payload["trunk_lean_deg"],
-                                "valid_fraction": payload["valid_fraction"],
-                            }
-                            result = rules_module.score_rep(rep, rules_config, fps, reference=reference)
-                            side_value = Counter(payload["side"]).most_common(1)[0][0]
-                            tracker.add_rep(RepRecord(
-                                exercise=exercise,
-                                side=side_value,
-                                angle_deg=max(rep["angle_deg"]),
-                                status=result["status"],
-                                confidence=None,
-                            ))
-                            last_message = f"Rep {rep_count}: {message_for_rules_result(result)}"
-                            if result["warning"]:
-                                st.warning(result["warning"])
-                            last_is_correct = {
-                                RuleStatus.PASS.value: True, RuleStatus.FAIL.value: False, RuleStatus.INSUFFICIENT_DATA.value: None,
-                            }[result["status"]]
-                            cues = cue_cooldown.cues_to_speak(result["failed_rules"], rules_config["cues"]) if result["status"] == RuleStatus.FAIL.value else []
-                            if result["status"] == RuleStatus.INSUFFICIENT_DATA.value and result["cue"] and cue_cooldown.should_fire(RuleStatus.INSUFFICIENT_DATA.value):
-                                cues = [result["cue"]]
-                                cue_cooldown.record(RuleStatus.INSUFFICIENT_DATA.value)
-                            for cue in cues:
-                                speech.speak(cue)
-                            if not cues:
-                                speech.speak(last_message)
-                        else:
-                            rep_frames = pd.DataFrame({"angle_deg": payload["angle_deg"]})
-                            agg = extract_rep_features(rep_frames)
-                            result = classifier.predict(agg) if classifier else None
-                            side_value = Counter(payload["side"]).most_common(1)[0][0]
-                            if classifier and result:
-                                tracker.add_rep(RepRecord(
-                                    exercise=exercise,
-                                    side=side_value,
-                                    angle_deg=agg["angle_max_deg"],
-                                    status=(RuleStatus.PASS if result["is_correct"] else RuleStatus.FAIL).value,
-                                    confidence=result["confidence"],
-                                ))
-                                last_message = f"Rep {rep_count}: {message_for_result(result, None)}"
-                                if correct_feature_ranges and not is_within_correct_range(agg, correct_feature_ranges):
-                                    last_message += (
-                                        " (Note: this rep's motion was outside the range seen in training "
-                                        "data labeled correct — treat this result with extra caution.)"
-                                    )
-                                last_is_correct = result["is_correct"]
-                            else:
-                                last_message = f"Rep {rep_count} complete — no trained model, correctness not shown."
-                                last_is_correct = None
-                            speech.speak(last_message)  # spoken cue once per completed rep, not per frame
-                    elif event == "rep_discarded":
-                        tracker.add_discard(DiscardRecord(
-                            exercise=exercise, reason_code=payload["reason_code"], message=payload["message"],
-                        ))
-                        st.warning(payload["message"])
-
-                    stall_hint = (
-                        session.detector.calibration_hint()
-                        if session.detector is not None and session.detector.state == "CALIBRATING" else None
-                    )
-                    if stall_hint:
-                        # Stable, actionable hint once stuck calibrating -- takes
-                        # priority over the flickery per-frame low-visibility message.
-                        message, overlay_is_correct = stall_hint, None
-                    elif landmarks is None:
-                        message, overlay_is_correct = "No person detected.", None
-                    elif not visible:
-                        message, overlay_is_correct = message_for_result(None, failed), None
-                    elif session.detector is not None and session.detector.state == "CALIBRATING":
-                        message, overlay_is_correct = "Calibrating rest position — please hold still...", None
-                    elif session.detector is not None and session.detector.state == "MOVING":
-                        message, overlay_is_correct = "Repetition in progress...", None
-                    else:  # RESTING
-                        message, overlay_is_correct = last_message, last_is_correct
-
-                    status_slot.write(message)
-                    annotated = draw_overlay(frame, message, overlay_is_correct)
-                    frame_slot.image(annotated, channels="BGR")
-            finally:
-                session.stop()  # loop exited (camera failure, or "Stop session" interrupting this script run) --
-                # any rep still MOVING at this moment is simply never completed: its buffered frames live only
-                # on session.detector, which is about to go out of scope, so it's discarded by construction,
-                # never scored, never written anywhere.
-                capture.release()
-                tracker.save()  # always, even a totally empty session -- writes a header-only CSV, never a 0-byte file
-                st.json(tracker.summary())
-
-    else:  # ui_mode == "Record reference"
-        st.subheader("Record a reference")
-        st.caption("Captures K repetitions (Start -> K reps -> saved) and stores their median "
-                   "peak angle/elbow minimum/trunk-lean maximum/tempo as a named Reference "
-                   "(data/references/<name>.json), for 'reference_relative' scoring mode.")
-        reference_name = st.text_input("Reference name", value=f"{user_id}_{exercise}")
-        k_reps = int(st.number_input("Number of reference reps (K)", min_value=1, max_value=10,
-                                      value=rules_module.DEFAULT_REFERENCE_K, step=1))
-
-        if "recording_reference" not in st.session_state:
-            st.session_state.recording_reference = False
-        col1, col2 = st.columns(2)
-        if col1.button("Start recording"):
-            st.session_state.recording_reference = True
-        if col2.button("Stop recording"):
-            st.session_state.recording_reference = False
-
-        frame_slot = st.empty()
-        status_slot = st.empty()
-
-        if st.session_state.recording_reference:
-            try:
-                capture = open_webcam()
-            except RuntimeError as exc:
-                st.error(f"Could not open the camera: {exc}")
-                st.session_state.recording_reference = False
-                st.stop()
-            fps = capture.get(cv2.CAP_PROP_FPS) or 30.0
-            session = Session(exercise)
-            session.start()
-            smoother = build_smoother()
-            required_roles = rules_module.required_joint_roles(exercise)
-            collected_reps = []
-            try:
-                while st.session_state.recording_reference and len(collected_reps) < k_reps:
-                    ok, frame = capture.read()
-                    if not ok:
-                        st.error("Could not read from camera.")
-                        break
-
-                    landmarks = get_pose_landmarks(frame)
-                    t = time.monotonic()
-                    event, payload, visible, failed = session.process_frame(landmarks, smoother, t, required_roles)
-
-                    if event == "rep_complete":
-                        collected_reps.append({
-                            "angle_deg": payload["angle_deg"], "elbow_angle_deg": payload["elbow_angle_deg"],
-                            "trunk_lean_deg": payload["trunk_lean_deg"],
-                        })
-                        status_slot.write(f"Captured rep {len(collected_reps)}/{k_reps}")
-                    elif event == "rep_discarded":
-                        st.warning(payload["message"])
-
-                    stall_hint = (
-                        session.detector.calibration_hint()
-                        if session.detector is not None and session.detector.state == "CALIBRATING" else None
-                    )
-                    if stall_hint:
-                        message = stall_hint
-                    elif session.detector is not None and session.detector.state == "CALIBRATING":
-                        message = "Calibrating rest position — please hold still..."
-                    else:
-                        message = f"Captured {len(collected_reps)}/{k_reps} reference reps -- keep going..."
-
-                    annotated = draw_overlay(frame, message, None)
-                    frame_slot.image(annotated, channels="BGR")
-            finally:
-                session.stop()
-                capture.release()
-
-            if len(collected_reps) >= k_reps:
-                st.session_state.recording_reference = False
-                try:
-                    elbow_target = rules_module.elbow_target_for(rules_module.load_config(exercise))
-                except FileNotFoundError:
-                    elbow_target = rules_module.DEFAULT_ELBOW_TARGET_DEG
-                reference = rules_module.build_reference(reference_name, exercise, collected_reps, fps,
-                                                         elbow_target_deg=elbow_target)
-                saved_path = rules_module.save_reference(reference)
-                st.success(f"Saved reference '{reference_name}' ({len(collected_reps)} reps) to {saved_path}")
-                st.json(reference["medians"])
+    pages = {
+        "Patient": [
+            st.Page("ui/home.py", title="Home", icon=":material/home:", default=True),
+            st.Page("ui/reference.py", title="Record reference", icon=":material/fiber_manual_record:"),
+            st.Page("ui/session.py", title="Live session", icon=":material/play_circle:"),
+            st.Page("ui/progress.py", title="Progress", icon=":material/trending_up:"),
+        ],
+        "Clinician": [st.Page("ui/therapist.py", title="Therapist dashboard", icon=":material/clinical_notes:")],
+        "Developer": [st.Page(dev_tools_page, title="Record evaluation clips", icon=":material/videocam:",
+                              url_path="dev-tools")],
+    }
+    page = st.navigation(pages)
+    if page.url_path != "dev-tools":
+        release_clip_recorder()  # free the camera the recording tool may still hold
+    page.run()

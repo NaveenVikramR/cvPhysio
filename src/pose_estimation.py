@@ -32,6 +32,7 @@ landmarks don't have that problem, so they're the default here
 """
 
 import json
+import sys
 import threading
 from pathlib import Path
 
@@ -148,7 +149,13 @@ def get_pose_landmarks(frame) -> list[tuple[float, float, float, float]] | None:
 
 
 def open_webcam(camera_index: int = 0) -> cv2.VideoCapture:
-    capture = cv2.VideoCapture(camera_index)
+    """Open the webcam for a live session. On Windows, DirectShow first:
+    the default Media Foundation backend took 10-30 s to open on the
+    development laptop, DirectShow about 2 s (see
+    src/clip_recorder.open_recording_camera). Falls back to the default."""
+    capture = cv2.VideoCapture(camera_index, cv2.CAP_DSHOW) if sys.platform == "win32" else None
+    if capture is None or not capture.isOpened():
+        capture = cv2.VideoCapture(camera_index)
     if not capture.isOpened():
         raise RuntimeError(f"Could not open camera index {camera_index}")
     return capture

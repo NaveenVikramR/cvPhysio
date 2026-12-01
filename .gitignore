@@ -17,7 +17,7 @@ logs/*
 !logs/.gitkeep
 scripts/output/
 scratch/
-.streamlit/
+.streamlit/secrets.toml
 data/clips_manifest.csv
 data/own_manifest.csv
 results/
@@ -25,4 +25,5 @@ data/rehab24_6/
 data/rehab24_manifest.csv
 data/rehab24_subject_split.json
 data/references/
+data/patients/
 .claude/

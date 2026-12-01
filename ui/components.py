@@ -1,0 +1,186 @@
+"""Shared UI pieces for the Streamlit pages: styling, the current
+patient/exercise context, and small HTML cards. Rendering only -- all
+pose, scoring and logging logic lives in src/ (module 6 renders what
+modules 1-5 produce)."""
+
+from __future__ import annotations
+
+import html
+from datetime import datetime
+from pathlib import Path
+
+import pandas as pd
+import streamlit as st
+
+from src import rules as rules_module
+from src.feature_extraction import EXERCISES
+from src.feedback import rule_label
+from src.tracking import list_patients
+
+REFERENCE_DIR = rules_module.REFERENCE_DIR
+
+EXERCISE_BLURB = {
+    "shoulder_abduction": "Raise the straight arm out to the side and lower it again.",
+    "shoulder_rotation": "Upper arm out at shoulder height, elbow bent 90°; rotate the forearm up and down.",
+}
+
+CSS = """
+<style>
+.block-container {padding-top: 2.2rem; max-width: 1200px;}
+.cv-hero h1 {font-size: 2.0rem; margin-bottom: .2rem;}
+.cv-hero p {color: #3d5a54; font-size: 1.05rem; margin-top: 0;}
+.cv-card {background: #FFFFFF; border: 1px solid #D5E3E0; border-radius: 14px; padding: 1rem 1.2rem;
+          margin-bottom: .8rem; box-shadow: 0 1px 2px rgba(16,35,31,.04);}
+.cv-card h4 {margin: 0 0 .35rem 0; font-size: 1.0rem; color: #10231F;}
+.cv-muted {color: #5b7570; font-size: .9rem;}
+.cv-kpi {background: #FFFFFF; border: 1px solid #D5E3E0; border-radius: 14px; padding: .8rem 1rem;}
+.cv-kpi .v {font-size: 2.0rem; font-weight: 700; color: #10231F; line-height: 1.1;}
+.cv-kpi .l {font-size: .82rem; color: #5b7570; text-transform: uppercase; letter-spacing: .04em;}
+.cv-big {font-size: 4.2rem; font-weight: 800; line-height: 1; color: #0F766E;}
+.cv-verdict {border-radius: 14px; padding: 1rem 1.2rem; margin: .4rem 0 .8rem 0; border: 1px solid;}
+.cv-verdict.pass {background: #ECFDF5; border-color: #A7F3D0;}
+.cv-verdict.fail {background: #FEF2F2; border-color: #FECACA;}
+.cv-verdict.na {background: #FFFBEB; border-color: #FDE68A;}
+.cv-verdict .t {font-size: 1.35rem; font-weight: 700;}
+.cv-verdict ul {margin: .4rem 0 0 1.1rem; padding: 0;}
+.cv-chip {display: inline-block; padding: .18rem .65rem; border-radius: 999px; font-size: .8rem;
+          font-weight: 600; margin-right: .35rem;}
+.cv-chip.ok {background: #D1FAE5; color: #065F46;}
+.cv-chip.warn {background: #FEF3C7; color: #92400E;}
+.cv-chip.info {background: #E0F2FE; color: #075985;}
+.cv-chip.off {background: #E5E7EB; color: #374151;}
+</style>
+"""
+
+
+def inject_css() -> None:
+    st.markdown(CSS, unsafe_allow_html=True)
+
+
+def esc(text) -> str:
+    return html.escape(str(text))
+
+
+def hero(title: str, subtitle: str) -> None:
+    st.markdown(f"<div class='cv-hero'><h1>{esc(title)}</h1><p>{esc(subtitle)}</p></div>",
+                unsafe_allow_html=True)
+
+
+def kpi(col, value, label: str) -> None:
+    col.markdown(f"<div class='cv-kpi'><div class='v'>{esc(value)}</div><div class='l'>{esc(label)}</div></div>",
+                 unsafe_allow_html=True)
+
+
+def chip(text: str, kind: str = "info") -> str:
+    return f"<span class='cv-chip {kind}'>{esc(text)}</span>"
+
+
+def card(title: str, body_html: str) -> None:
+    st.markdown(f"<div class='cv-card'><h4>{esc(title)}</h4>{body_html}</div>", unsafe_allow_html=True)
+
+
+# ---------------------------------------------------------------------------
+# Context: which patient and exercise every page works on. Chosen in the
+# sidebar (or on Home) and kept in st.session_state.
+# ---------------------------------------------------------------------------
+
+def sidebar_context() -> None:
+    patients = list_patients()
+    ids = [p["id"] for p in patients]
+    names = {p["id"]: p.get("name") or p["id"] for p in patients}
+    pending = st.session_state.pop("pending_patient_id", None)  # set by Home's "Add patient"
+    if pending in ids:
+        st.session_state.patient_id = pending
+    if st.session_state.get("patient_id") not in ids:
+        st.session_state.patient_id = ids[0] if ids else None
+    with st.sidebar:
+        st.markdown("### cvPhysio")
+        st.caption("AI rehabilitation coach")
+        if ids:
+            st.selectbox("Patient", ids, key="patient_id", format_func=lambda i: f"{names[i]} ({i})")
+        else:
+            st.info("No patients yet. Add one on Home.")
+        st.selectbox("Exercise", list(EXERCISES), key="exercise", format_func=lambda e: EXERCISES[e])
+
+
+def current_patient_id() -> str | None:
+    return st.session_state.get("patient_id")
+
+
+def current_exercise() -> str:
+    return st.session_state.get("exercise", "shoulder_abduction")
+
+
+def require_patient() -> str:
+    pid = current_patient_id()
+    if pid is None:
+        st.warning("Add or choose a patient on the Home page first.")
+        st.stop()
+    return pid
+
+
+def reference_path(pid: str, exercise: str) -> Path:
+    return REFERENCE_DIR / f"{pid}_{exercise}.json"
+
+
+def load_reference_for(pid: str, exercise: str) -> dict | None:
+    path = reference_path(pid, exercise)
+    if not path.exists():
+        return None
+    try:
+        return rules_module.load_reference(path)
+    except (OSError, ValueError):
+        return None
+
+
+def nice_time(iso: str | None) -> str:
+    if not iso:
+        return "unknown"
+    try:
+        return datetime.fromisoformat(iso).astimezone().strftime("%d %b %Y, %H:%M")
+    except ValueError:
+        return iso
+
+
+def verdict_html(rep_no: int, verdict: dict, result: dict, cues: dict) -> str:
+    """Card for one scored rep. verdict = rules.reliable_verdict(), result =
+    the full score_rep() result (for measured values)."""
+    from src.feedback import rule_detail
+
+    status = verdict["status"]
+    if status == "pass":
+        head, cls = f"Rep {rep_no}: good form", "pass"
+        body = "<div class='cv-muted'>Every checked rule is within range.</div>"
+    elif status == "fail":
+        head, cls = f"Rep {rep_no}: needs adjustment", "fail"
+        items = "".join(
+            f"<li><b>{esc(rule_label(r))}</b>: {esc(rule_detail(r, result['rules'][r]))}"
+            f"<br><span class='cv-muted'>{esc(cues.get(r, ''))}</span></li>"
+            for r in verdict["failed_rules"])
+        body = f"<ul>{items}</ul>"
+    else:
+        head, cls = f"Rep {rep_no}: not scored", "na"
+        body = (f"<div class='cv-muted'>Only {result['valid_fraction']:.0%} of the rep was clearly visible "
+                "(needs 70%). Keep your whole arm in view.</div>")
+    if verdict.get("experimental_failed"):
+        names = ", ".join(rule_label(r) for r in verdict["experimental_failed"])
+        body += (f"<div class='cv-muted' style='margin-top:.5rem'>Experimental checks (not used for the "
+                 f"verdict): {esc(names)} out of range.</div>")
+    return f"<div class='cv-verdict {cls}'><div class='t'>{esc(head)}</div>{body}</div>"
+
+
+def history_frame(history: list[dict]) -> pd.DataFrame:
+    rows = []
+    for i, s in enumerate(history, start=1):
+        started = s.get("started_at")
+        rows.append({
+            "session": i,
+            "date": datetime.fromisoformat(started).astimezone() if started else None,
+            "reps": s.get("total_reps", 0),
+            "good": s.get("passed_reps", 0),
+            "adjust": s.get("failed_reps", 0),
+            "not scored": s.get("insufficient_data_reps", 0),
+            "good form %": s.get("accuracy_pct"),
+            "scoring": s.get("scoring_mode", "absolute"),
+        })
+    return pd.DataFrame(rows)

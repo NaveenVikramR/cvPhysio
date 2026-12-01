@@ -1,0 +1,118 @@
+"""Record reference: the patient performs K correct reps (usually with
+the therapist watching); their medians become the per-patient reference
+that reference-relative scoring compares every later rep against."""
+
+from __future__ import annotations
+
+import time
+
+import cv2
+import streamlit as st
+
+from src import pose_estimation
+from src import rules as rules_module
+from src.feature_extraction import EXERCISES
+from src.feedback import draw_overlay
+from src.pipeline import Session, build_smoother
+from ui.components import chip, current_exercise, hero, kpi, load_reference_for, nice_time, require_patient
+
+
+def _show_reference(ref: dict, exercise: str) -> None:
+    m = ref["medians"]
+    st.markdown(chip("Reference on file", "ok") + chip(f"recorded {nice_time(ref.get('created'))}", "info")
+                + chip(f"{ref.get('k_reps')} reps", "info"), unsafe_allow_html=True)
+    cols = st.columns(4)
+    if exercise == "shoulder_rotation":
+        kpi(cols[0], f"{m.get('angle_range', float('nan')):.0f}°", "rotation arc")
+        kpi(cols[1], f"{m.get('elbow_dev_max', float('nan')):.0f}°", "elbow drift from 90°")
+    else:
+        kpi(cols[0], f"{m['peak_angle']:.0f}°", "peak arm angle")
+        kpi(cols[1], f"{m['elbow_min']:.0f}°", "elbow (straightest)")
+    kpi(cols[2], f"{m['trunk_max']:.0f}°", "max trunk lean")
+    kpi(cols[3], f"{m['tempo_s']:.1f} s", "rep duration")
+
+
+def render() -> None:
+    pid = require_patient()
+    exercise = current_exercise()
+    hero(f"Record reference: {EXERCISES[exercise]}",
+         "The patient does a few correct reps while the therapist watches. Later sessions are scored against "
+         "this patient's own movement, which tolerates individual range and camera position.")
+
+    existing = load_reference_for(pid, exercise)
+    if existing:
+        _show_reference(existing, exercise)
+        st.caption("Recording again replaces this reference.")
+
+    recording = st.session_state.get("reference_recording", False)
+    c1, c2, c3 = st.columns([1.2, 1.4, 1.2])
+    k = int(c1.number_input("Reps to capture", min_value=2, max_value=10, value=rules_module.DEFAULT_REFERENCE_K,
+                            disabled=recording))
+    if c2.button("Start recording", type="primary", disabled=recording, icon=":material/fiber_manual_record:"):
+        st.session_state.reference_recording = True
+        st.session_state.pop("reference_saved", None)
+        st.rerun()
+    if c3.button("Cancel", disabled=not recording, icon=":material/close:"):
+        st.session_state.reference_recording = False
+        st.rerun()
+
+    if not recording:
+        if st.session_state.get("reference_saved"):
+            st.success(st.session_state.reference_saved)
+        return
+
+    video_col, side_col = st.columns([3, 2], gap="large")
+    frame_slot = video_col.empty()
+    status_slot = side_col.empty()
+    try:
+        capture = pose_estimation.open_webcam()
+    except RuntimeError as exc:
+        st.session_state.reference_recording = False
+        st.error(f"Could not open the camera: {exc}")
+        st.stop()
+    fps = capture.get(cv2.CAP_PROP_FPS) or 30.0
+    pose_estimation.reset_tracking()
+    session = Session(exercise)
+    session.start()
+    smoother = build_smoother()
+    required_roles = rules_module.required_joint_roles(exercise)
+    collected = []
+    try:
+        while st.session_state.get("reference_recording") and len(collected) < k:
+            ok, frame = capture.read()
+            if not ok:
+                st.error("Lost the camera feed.")
+                break
+            landmarks = pose_estimation.get_pose_landmarks(frame)
+            event, payload, visible, _failed = session.process_frame(landmarks, smoother, time.monotonic(),
+                                                                     required_roles)
+            if event == "rep_complete":
+                collected.append({key: payload[key] for key in ("angle_deg", "elbow_angle_deg", "trunk_lean_deg")})
+            detector = session.detector
+            if detector is not None and detector.state == "CALIBRATING":
+                message = detector.calibration_hint() or "Hold still in the start position..."
+            elif landmarks is None or not visible:
+                message = "Step into view: whole upper body and the working arm visible."
+            else:
+                message = f"Captured {len(collected)} of {k} reps"
+            status_slot.markdown(f"<div class='cv-card'><div class='cv-muted'>Reference reps</div>"
+                                 f"<div class='cv-big'>{len(collected)}<span style='font-size:1.6rem;"
+                                 f"color:#5b7570'> / {k}</span></div><div>{message}</div></div>",
+                                 unsafe_allow_html=True)
+            frame_slot.image(draw_overlay(frame, message, None), channels="BGR", width="stretch")
+    finally:
+        session.stop()
+        capture.release()
+        st.session_state.reference_recording = False
+
+    if len(collected) >= k:
+        reference = rules_module.build_reference(f"{pid}_{exercise}", exercise, collected, fps,
+                                                 elbow_target_deg=rules_module.elbow_target_for(
+                                                     rules_module.load_config(exercise)))
+        rules_module.save_reference(reference)  # data/references/<pid>_<exercise>.json == reference_path()
+        st.session_state.reference_saved = (f"Saved a {k}-rep reference. Sessions for this patient and exercise "
+                                            "now use personalised scoring.")
+    st.rerun()
+
+
+render()
