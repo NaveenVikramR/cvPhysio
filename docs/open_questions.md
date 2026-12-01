@@ -48,13 +48,38 @@ than necessarily changed.
     accordingly (`src/rules.py`'s `_value()` helper vs. direct
     `dict[key]` elsewhere).
 
-6. **`RepDetector`'s RESTING→MOVING transition has no debounce.** A
-    single frame whose angle exceeds `REST_BAND_DEG` from baseline
-    immediately starts a new `rep_buffer` (state becomes `MOVING`) —
-    there's no requirement that the excursion persist for more than one
-    frame before being treated as the start of a real rep. Whether a
-    single noisy frame can therefore spuriously start (and then, via
-    `too_short`, silently discard) a rep is not addressed in any comment.
+6. **Rotation rep counting and the rotation_range/elbow_bent/trunk_lean
+    rules are not reliable on webcam video (decision 2026-12-02).**
+    Own clips, subject demo, one person: rotation eval clips detect
+    correct 15/10, fault_elbow 1/5, fault_smallarc 6/5, fault_trunk 5/5,
+    fault_fast 4/5 reps. Cause, seen on `rot_eval_correct_01.mp4`: the
+    rest baseline sits ~120 deg and each rep swings to ~158 deg one way
+    and ~60 deg the other, crossing the rest band in between, so
+    `RepDetector`'s out-and-back model splits one rep into half-reps;
+    the angles also depend on MediaPipe depth (demo config at c8a4102:
+    elbow_bent fired on 15/15 correct reps, rotation_range caught 1/6
+    small-arc reps, trunk_lean 1/5 trunk reps). Two fixes were tried and dropped:
+    - a RESTING->MOVING debounce (dcec10f, reverted in b0d0409): counts
+      identical for N=1..8 frames on rotation, abduction and REHAB24-6
+      front view; N=12 loses correct reps (7/10). Not a blip problem.
+    - a depth-free proxy, asin((wrist_x - elbow_x) / forearm_len_2d)
+      (`scripts/rotation_proxy_own_clips.py`): 3/5 eval clips exact vs
+      1/5, but only 4/10 on the correct clip, and with a frontal camera
+      the forearm points at the lens at neutral, so its 2D length
+      collapses and the proxy flips between about +80 and -80 deg
+      frame to frame. Its small-arc separation (86-92 vs 103-174 deg)
+      rests on 4 reps and on those flips; fast/trunk reps (47-81 deg)
+      fall below the small-arc ones. Not clearly better, not wired in.
+    **Decision:** for rotation only tempo and the rep count are
+    reported as reliable, the rep count with the caveat above. Tempo
+    (detected-rep frames / video fps, c8a4102): fault_fast reps
+    0.57-0.86 s, correct-clip reps 0.61-2.17 s (one split half-rep at
+    0.61 s); the demo config's tempo rule caught 4/4 detected fast reps
+    and wrongly fired on 1/15 correct reps. `rotation_range`, `elbow_bent`
+    and `trunk_lean` stay in `experimental_rules` (shown, excluded from the
+    verdict and spoken cues). A biphasic rep model (merge an outward and
+    a return half-rep on opposite sides of the baseline) or a side
+    camera would be the next things to try; neither was attempted.
 
 7. **Calibration recovery pops one sample, not the whole window, on a
     high-stdev window.** `if stdev(calib_window) > 6.0: calib_window.popleft()`
@@ -85,6 +110,8 @@ than necessarily changed.
 ## Resolved
 
 Original numbering, with the commit that addressed each.
+
+- **`RepDetector`'s RESTING->MOVING transition has no debounce.** -- dcec10f, reverted in b0d0409 -- measured instead of fixed: requiring N consecutive out-of-band frames changed no rep count for N=1..8 on own clips (both exercises) or REHAB24-6 front view (`scripts/sweep_move_debounce.py` at dcec10f), so single-frame starts are not what goes wrong; left without a debounce. See item 6.
 
 - **`run_headless()` never surfaces `RepDetector.calibration_hint()`.** -- 947aed6 -- run_headless() now prints the calibration hint.
 - **`run_headless()` never constructs a `CueCooldown` or reads `cue_cooldown_s`/`cues` from config at all.** -- 947aed6 -- run_headless() builds a CueCooldown and prints cues.
