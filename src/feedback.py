@@ -60,3 +60,34 @@ def message_for_rules_result(result: dict) -> str:
     if result["status"] == "pass":
         return "Good form!"
     return "Needs adjustment: " + ", ".join(result["failed_rules"])
+
+
+# Plain-language names for src.rules rule ids, for the verdict cards in
+# the UI (the spoken cues themselves come from each exercise's config).
+RULE_LABELS = {
+    "peak_angle": "Arm height",
+    "elbow_straight": "Straight elbow",
+    "trunk_lean": "Upright trunk",
+    "tempo": "Steady tempo",
+    "rotation_range": "Rotation arc",
+    "elbow_bent": "Elbow at 90°",
+}
+
+
+def rule_label(rule_id: str) -> str:
+    return RULE_LABELS.get(rule_id, rule_id.replace("_", " ").capitalize())
+
+
+def rule_detail(rule_id: str, rule: dict) -> str:
+    """'85° (needs at least 100°)' style text for one score_rep() rule entry."""
+    unit = " s" if rule_id == "tempo" else "°"
+    lo, hi = rule["allowed"]
+    fmt = (lambda v: f"{v:.1f}{unit}") if rule_id == "tempo" else (lambda v: f"{v:.0f}{unit}")
+    measured = fmt(rule["measured"])
+    if lo == float("-inf"):
+        need = f"at most {fmt(hi)}"
+    elif hi == float("inf"):
+        need = f"at least {fmt(lo)}"
+    else:
+        need = f"{fmt(lo)}–{fmt(hi)}"
+    return f"{measured} (needs {need})"

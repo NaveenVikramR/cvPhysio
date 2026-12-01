@@ -1,18 +1,59 @@
 {
   "exercise": "shoulder_abduction",
   "notice": "Every numeric value below is a provisional placeholder picked by the developer for testing, not a clinical judgment. A licensed physiotherapist must review and set appropriate values per patient before this is used for real feedback.",
-  "target_peak_deg": {"value": 90, "status": "provisional"},
-  "tolerance_deg": {"value": 15, "status": "provisional"},
+  "target_peak_deg": {
+    "value": 90,
+    "status": "provisional"
+  },
+  "tolerance_deg": {
+    "value": 15,
+    "status": "provisional"
+  },
   "min_elbow_straight_deg": {
     "value": 135,
     "status": "provisional",
     "comment": "Was 150. Lowered to 135 based on the training-correct per-rep MIN elbow angle across all 100 UI-PRMD m07-correct reps (Kinect FK positions, via the same compute_elbow_angle()): min=138.0 deg -- 150 would have flagged 14/100 of UI-PRMD's own correct reps. 135 sits just under that observed floor. This is still Kinect-derived, not webcam-derived -- must be re-set from real webcam calibration clips (data/clips_manifest.csv, set=calibration) once enough exist."
   },
-  "max_trunk_lean_deg": {"value": 15, "status": "provisional"},
-  "tempo_min_s": {"value": 1.0, "status": "provisional"},
-  "tempo_max_s": {"value": 6.0, "status": "provisional"},
-  "cue_cooldown_s": {"value": 8, "status": "provisional"},
-  "min_valid_fraction": {"value": 0.7, "status": "provisional"},
+  "max_trunk_lean_deg": {
+    "value": 15,
+    "status": "provisional"
+  },
+  "tempo_min_s": {
+    "value": 1.0,
+    "status": "provisional"
+  },
+  "tempo_max_s": {
+    "value": 6.0,
+    "status": "provisional"
+  },
+  "cue_cooldown_s": {
+    "value": 8,
+    "status": "provisional"
+  },
+  "min_valid_fraction": {
+    "value": 0.7,
+    "status": "provisional"
+  },
+  "tol_peak_deg": {
+    "value": 33.7,
+    "status": "derived",
+    "comment": "reference_relative mode only: allowed shortfall of peak angle below the patient's reference median. Derived on REHAB24-6 (calibration subjects 1 and 2, front view; config/exercises/benchmarks/rehab24_abduction_reference.json, commit 37f4b74), where reference-relative scoring reached 82.5% balanced accuracy on unseen subjects. Used only when the session has a patient reference."
+  },
+  "tol_elbow_deg": {
+    "value": 8.0,
+    "status": "derived_floored",
+    "comment": "reference_relative mode only: allowed elbow-minimum shortfall below the reference (raw p95 0.4, raised to the MediaPipe-noise floor). Derived on REHAB24-6 (calibration subjects 1 and 2, front view; config/exercises/benchmarks/rehab24_abduction_reference.json, commit 37f4b74), where reference-relative scoring reached 82.5% balanced accuracy on unseen subjects. Used only when the session has a patient reference."
+  },
+  "tol_trunk_deg": {
+    "value": 4.0,
+    "status": "derived_floored",
+    "comment": "reference_relative mode only: allowed extra trunk lean above the reference (raw p95 3.9, floored). Derived on REHAB24-6 (calibration subjects 1 and 2, front view; config/exercises/benchmarks/rehab24_abduction_reference.json, commit 37f4b74), where reference-relative scoring reached 82.5% balanced accuracy on unseen subjects. Used only when the session has a patient reference."
+  },
+  "tol_tempo_frac": {
+    "value": 0.281,
+    "status": "derived",
+    "comment": "reference_relative mode only: allowed tempo deviation as a fraction of the reference rep duration. Derived on REHAB24-6 (calibration subjects 1 and 2, front view; config/exercises/benchmarks/rehab24_abduction_reference.json, commit 37f4b74), where reference-relative scoring reached 82.5% balanced accuracy on unseen subjects. Used only when the session has a patient reference."
+  },
   "cues": {
     "peak_angle": "Raise your arm closer to the target height.",
     "elbow_straight": "Keep your elbow straighter as you raise your arm.",

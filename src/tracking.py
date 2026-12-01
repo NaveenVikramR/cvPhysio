@@ -4,6 +4,8 @@ angle, correctness, confidence). Output: session log files + summaries.
 
 import csv
 import json
+import re
+from collections import Counter
 from dataclasses import asdict, dataclass, field, fields
 from datetime import datetime, timezone
 from pathlib import Path
@@ -11,6 +13,7 @@ from pathlib import Path
 from src.statuses import RuleStatus
 
 LOGS_DIR = Path("logs")
+PATIENTS_DIR = Path("data/patients")
 
 
 @dataclass
@@ -21,6 +24,10 @@ class RepRecord:
     status: str  # one of RuleStatus's values (classifier scorer only ever produces PASS/FAIL)
     confidence: float | None
     timestamp: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
+    # Rules that failed on this rep, ";"-joined (empty for a pass, or for
+    # the classifier scorer, which has no rules). Defaulted and last, so
+    # older callers and older CSVs without the column keep working.
+    failed_rules: str = ""
 
 
 @dataclass
@@ -34,7 +41,8 @@ class DiscardRecord:
 
 
 class SessionTracker:
-    def __init__(self, user_id: str, exercise: str, camera_info: dict | None = None):
+    def __init__(self, user_id: str, exercise: str, camera_info: dict | None = None,
+                 scoring_mode: str | None = None, reference_name: str | None = None):
         """camera_info, if given: {"width": int, "height": int, "fps":
         float} -- the resolution/fps the live webcam actually reported
         (cv2.VideoCapture.get(), after opening it), not a configured or
@@ -44,6 +52,8 @@ class SessionTracker:
         self.user_id = user_id
         self.exercise = exercise
         self.camera_info = camera_info
+        self.scoring_mode = scoring_mode
+        self.reference_name = reference_name
         self.started_at = datetime.now(timezone.utc)
         self.reps: list[RepRecord] = []
         self.discards: list[DiscardRecord] = []
@@ -70,7 +80,12 @@ class SessionTracker:
             "accuracy_pct": round(100 * passed / scored, 1) if scored else None,
             "insufficient_data_rate_pct": round(100 * insufficient / total, 1) if total else None,
             "discarded_segments": len(self.discards),
+            "started_at": self.started_at.isoformat(),
+            "failed_rule_counts": dict(Counter(rule for r in self.reps for rule in r.failed_rules.split(";") if rule)),
         }
+        if self.scoring_mode is not None:
+            result["scoring_mode"] = self.scoring_mode
+            result["reference"] = self.reference_name
         if self.camera_info is not None:
             result["camera"] = self.camera_info
         return result
@@ -102,9 +117,96 @@ class SessionTracker:
         return path
 
 
-def load_history(user_id: str, logs_dir: Path | str = LOGS_DIR) -> list[dict]:
+_STAMP = re.compile(r"_(\d{8}T\d{6}Z)$")
+
+
+def load_history(user_id: str, logs_dir: Path | str = LOGS_DIR, exercise: str | None = None) -> list[dict]:
+    """Every saved session summary for user_id (optionally one exercise),
+    oldest first. Each gets "log_file" (its reps CSV) and, for summaries
+    written before "started_at" existed, a started_at taken from the
+    file name's UTC stamp."""
     logs_dir = Path(logs_dir)
     summaries = []
     for summary_file in sorted(logs_dir.glob(f"{user_id}_*.summary.json")):
-        summaries.append(json.loads(summary_file.read_text()))
+        summary = json.loads(summary_file.read_text())
+        if summary.get("user_id") != user_id or (exercise and summary.get("exercise") != exercise):
+            continue  # "demo" must not pick up "demo_2"'s files via the glob
+        stem = summary_file.name.removesuffix(".summary.json")
+        summary["log_file"] = str(summary_file.with_name(stem + ".csv"))
+        if "started_at" not in summary and (m := _STAMP.search(stem)):
+            summary["started_at"] = datetime.strptime(m.group(1), "%Y%m%dT%H%M%SZ").replace(
+                tzinfo=timezone.utc).isoformat()
+        summaries.append(summary)
+    summaries.sort(key=lambda s: s.get("started_at", ""))
     return summaries
+
+
+def load_session_reps(log_file: Path | str) -> list[dict]:
+    """The per-rep rows of one saved session (older files lack failed_rules)."""
+    path = Path(log_file)
+    if not path.exists():
+        return []
+    with path.open(newline="") as f:
+        rows = list(csv.DictReader(f))
+    for row in rows:
+        row.setdefault("failed_rules", "")
+    return rows
+
+
+# ---------------------------------------------------------------------------
+# Patient profiles: who the sessions belong to. One small JSON per patient
+# in data/patients/<id>.json (gitignored with the rest of data/). The id is
+# the user_id every session log and reference file is keyed by.
+# ---------------------------------------------------------------------------
+
+_PATIENT_ID = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
+
+
+def patient_id_from(raw: str) -> str:
+    """A safe patient id (used in file names): lower-case letters, digits,
+    '-' and '_', 1-32 chars. Raises ValueError otherwise."""
+    pid = raw.strip().lower().replace(" ", "_")
+    if not _PATIENT_ID.match(pid):
+        raise ValueError("Patient ID must be 1-32 characters: letters, digits, '-' or '_', starting with a letter or digit.")
+    return pid
+
+
+def save_patient(profile: dict, patients_dir: Path | str = PATIENTS_DIR) -> Path:
+    pid = patient_id_from(profile["id"])
+    patients_dir = Path(patients_dir)
+    patients_dir.mkdir(parents=True, exist_ok=True)
+    profile = {"name": pid, "notes": "", "created": datetime.now(timezone.utc).isoformat(), **profile, "id": pid}
+    path = patients_dir / f"{pid}.json"
+    tmp = path.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(profile, indent=2))
+    tmp.replace(path)
+    return path
+
+
+def load_patient(pid: str, patients_dir: Path | str = PATIENTS_DIR) -> dict | None:
+    path = Path(patients_dir) / f"{pid}.json"
+    try:
+        return json.loads(path.read_text())
+    except (OSError, ValueError):
+        return None
+
+
+def list_patients(patients_dir: Path | str = PATIENTS_DIR, logs_dir: Path | str = LOGS_DIR) -> list[dict]:
+    """Saved profiles, plus a minimal profile for any user_id that only
+    has session logs (sessions recorded before profiles existed), sorted
+    by name."""
+    profiles = {}
+    for path in sorted(Path(patients_dir).glob("*.json")):
+        try:
+            profile = json.loads(path.read_text())
+            profiles[profile["id"]] = profile
+        except (OSError, ValueError, KeyError):
+            continue
+    for summary_file in Path(logs_dir).glob("*.summary.json"):
+        try:
+            uid = json.loads(summary_file.read_text()).get("user_id")
+        except (OSError, ValueError):
+            continue
+        if uid and uid not in profiles:
+            profiles[uid] = {"id": uid, "name": uid, "notes": "", "created": None}
+    return sorted(profiles.values(), key=lambda p: p.get("name", p["id"]).lower())

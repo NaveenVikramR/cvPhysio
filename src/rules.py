@@ -265,6 +265,27 @@ def score_rep(rep: dict, config: dict, fps: float, reference: dict | None = None
     }
 
 
+
+def experimental_rules(config: dict) -> set[str]:
+    """Rule ids the exercise config marks as not validated (key
+    "experimental_rules"). They are still measured and shown, but
+    reliable_verdict() leaves them out and the UI speaks no cue for
+    them: own-clip evaluation found them wrong on most correct reps."""
+    return set(config.get("experimental_rules", {}).get("value", []))
+
+
+def reliable_verdict(result: dict, config: dict) -> dict:
+    """score_rep()'s result restricted to the validated rules:
+    {"status", "failed_rules", "experimental_failed"}. Identical to the
+    plain result for a config with no experimental rules."""
+    experimental = experimental_rules(config)
+    failed = [r for r in result["failed_rules"] if r not in experimental]
+    status = result["status"]
+    if status != RuleStatus.INSUFFICIENT_DATA.value:
+        status = (RuleStatus.FAIL if failed else RuleStatus.PASS).value
+    return {"status": status, "failed_rules": failed,
+            "experimental_failed": [r for r in result["failed_rules"] if r in experimental]}
+
 # ---------------------------------------------------------------------------
 # Reference: median peak_angle/elbow_min/trunk_max/tempo_s over K reps,
 # used by "reference_relative" mode above.
