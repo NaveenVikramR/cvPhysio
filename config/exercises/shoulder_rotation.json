@@ -70,6 +70,6 @@
       "trunk_lean"
     ],
     "status": "provisional",
-    "comment": "Own-clip evaluation (subject demo, commit f1a1203): these rules wrongly failed most correct reps or missed their fault (elbow_bent fired on 15/15 correct reps; rotation_range caught 1/6 small-arc reps; trunk_lean 1/5), because the forearm moves in depth, which monocular MediaPipe estimates poorly. Only tempo was reliable (4/4). Shown in the UI as experimental, excluded from the verdict and from spoken cues."
+    "comment": "Own-clip evaluation (subject demo, commit f1a1203): these rules wrongly failed most correct reps or missed their fault (elbow_bent fired on 15/15 correct reps; rotation_range caught 1/6 small-arc reps; trunk_lean 1/5), because the forearm moves in depth, which monocular MediaPipe estimates poorly. Only tempo was reliable (4/4). Shown in the UI as experimental, excluded from the verdict and from spoken cues. Re-checked 2026-12-02: a rep-start debounce and a depth-free 2D proxy did not fix this (docs/open_questions.md item 6), so these stay experimental."
   }
 }
