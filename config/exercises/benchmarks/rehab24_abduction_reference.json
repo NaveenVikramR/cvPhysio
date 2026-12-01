@@ -10,20 +10,24 @@
     1,
     2
   ],
-  "date": "2026-10-27",
-  "commit": "4c15cefd009d4fa1596919845b90dcaba9138ab8",
+  "date": "2026-12-02",
+  "commit": "f1a1203e61cc3a7629804ba6371a0d3822420cec",
   "per_subject_reference_medians": {
     "1": {
       "peak_angle": 159.89683634592893,
       "elbow_min": 142.19351626450867,
       "trunk_max": 17.01386633391471,
-      "tempo_s": 8.1
+      "tempo_s": 8.1,
+      "angle_range": 144.61870365901055,
+      "elbow_dev_max": 66.05983804406512
     },
     "2": {
-      "peak_angle": 115.25786091404225,
+      "peak_angle": 115.25786091212372,
       "elbow_min": 143.4994608246982,
       "trunk_max": 16.99088503295866,
-      "tempo_s": 6.333333333333333
+      "tempo_s": 6.333333333333333,
+      "angle_range": 95.35005299945325,
+      "elbow_dev_max": 64.53331953274915
     }
   },
   "tol_peak_deg": {
@@ -55,7 +59,7 @@
     "comment": "p95 of |measured - ref_median| / ref_median"
   },
   "target_peak_deg": {
-    "value": 138.8,
+    "value": 138.7,
     "status": "derived",
     "comment": "(p5+p95)/2 of peak_angle across calibration-subject correct front-view reps"
   },
@@ -65,12 +69,12 @@
     "comment": "(p95-p5)/2 of peak_angle, so [target-tolerance,target+tolerance]==[p5,p95]"
   },
   "min_elbow_straight_deg": {
-    "value": 141.2,
+    "value": 141.6,
     "status": "derived",
     "comment": "p5 of elbow_min (lower bound only)"
   },
   "max_trunk_lean_deg": {
-    "value": 20.5,
+    "value": 20.7,
     "status": "derived",
     "comment": "p95 of trunk_max (upper bound only)"
   },
@@ -100,16 +104,5 @@
     "trunk_lean": "Keep your torso upright -- try not to lean.",
     "tempo": "Move at a steadier, more controlled pace.",
     "insufficient_data": "Keep your whole arm in view."
-  },
-  "floors_applied": {
-    "commit": "476d2e37ee427c0e00781df10195036183a0c844",
-    "dirty": false,
-    "date": "2026-12-01",
-    "floors": {
-      "tol_peak_deg": 8.0,
-      "tol_elbow_deg": 8.0,
-      "tol_trunk_deg": 4.0,
-      "tol_tempo_frac": 0.2
-    }
   }
 }
