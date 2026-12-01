@@ -15,7 +15,7 @@ import streamlit as st
 from src import rules as rules_module
 from src.feature_extraction import EXERCISES
 from src.feedback import rule_label
-from src.tracking import list_patients
+from src.tracking import list_patients, rule_pass_rates
 
 REFERENCE_DIR = rules_module.REFERENCE_DIR
 
@@ -185,3 +185,28 @@ def history_frame(history: list[dict]) -> pd.DataFrame:
             "input": s.get("input", "webcam"),  # logs from before replays existed were all webcam
         })
     return pd.DataFrame(rows)
+
+
+def rule_breakdown(summary: dict, rules: list[str] | None = None, heading: str = "Form by rule") -> None:
+    """Per-rule pass rate for one summary (or a pooled one): each rule's %
+    of scored reps it passed, weakest first, so one failing rule doesn't
+    hide that the others are fine. Good form % counts a rep only when every
+    rule passed, so it is never higher than the weakest rule here."""
+    rates = rule_pass_rates(summary, rules)
+    scored = (summary.get("passed_reps") or 0) + (summary.get("failed_reps") or 0)
+    if not rates or not scored:
+        return
+    st.markdown(f"**{heading}**")
+    counts = summary.get("failed_rule_counts") or {}
+    for rule, pct in sorted(rates.items(), key=lambda kv: (kv[1] is None, kv[1])):
+        if pct is None:
+            continue
+        ok = scored - counts.get(rule, 0)
+        st.progress(pct / 100, text=f"{rule_label(rule)}: {pct:.0f}% of reps OK ({ok} of {scored})")
+    weakest = min((kv for kv in rates.items() if kv[1] is not None), key=lambda kv: kv[1])
+    if weakest[1] < 100:
+        st.markdown(f"<div class='cv-muted'>Focus next on <b>{esc(rule_label(weakest[0]))}</b>.</div>",
+                    unsafe_allow_html=True)
+    else:
+        st.success("Every rule passed on every scored rep. Well done.")
+

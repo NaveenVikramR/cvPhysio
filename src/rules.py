@@ -274,6 +274,12 @@ def experimental_rules(config: dict) -> set[str]:
     return set(config.get("experimental_rules", {}).get("value", []))
 
 
+def validated_rules(exercise: str, config: dict) -> list[str]:
+    """The exercise's rules that decide pass/fail (experimental ones left out)."""
+    experimental = experimental_rules(config)
+    return [r for r in RULE_IDS_BY_EXERCISE[exercise] if r not in experimental]
+
+
 def reliable_verdict(result: dict, config: dict) -> dict:
     """score_rep()'s result restricted to the validated rules:
     {"status", "failed_rules", "experimental_failed"}. Identical to the

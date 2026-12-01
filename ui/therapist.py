@@ -44,23 +44,31 @@ def fault_breakdown(pid: str, exercise: str, config: dict) -> None:
     kpi(c2, int(df["reps"].sum()), "reps")
     kpi(c3, f"{100 * df['good'].sum() / scored:.0f}%" if scored else "n/a", "good form, all sessions")
 
+    # Pool the sessions that logged per-rule results (older logs only have pass/fail).
+    logged = [s for s in history if "failed_rule_counts" in s]
+    pooled_scored = sum((s.get("passed_reps") or 0) + (s.get("failed_reps") or 0) for s in logged)
     counts = {}
-    for s in history:
-        for rule, n in (s.get("failed_rule_counts") or {}).items():
+    for s in logged:
+        for rule, n in s["failed_rule_counts"].items():
             counts[rule] = counts.get(rule, 0) + n
-    st.markdown("#### Most frequent faults")
-    if not counts:
-        st.caption("No rule failures logged (sessions before per-rule logging only record pass/fail).")
+    rules = rules_module.validated_rules(exercise, config)
+    st.markdown("#### Pass rate per rule")
+    if not logged or not pooled_scored:
+        st.caption("No per-rule results logged yet (older sessions only record pass/fail).")
     else:
-        experimental = rules_module.experimental_rules(config)
-        fdf = pd.DataFrame([{"rule": rule_label(r) + (" (experimental)" if r in experimental else ""),
-                             "reps": n, "share": n / scored if scored else 0} for r, n in counts.items()])
-        chart = alt.Chart(fdf).mark_bar(color=TEAL).encode(
-            x=alt.X("reps:Q", title=f"Reps failing this rule (of {scored} scored)",
-                    axis=alt.Axis(tickMinStep=1, format="d")),  # whole reps, no 0.1 ticks
-            y=alt.Y("rule:N", sort="-x", title=None),
-            tooltip=["rule", "reps", alt.Tooltip("share:Q", format=".0%")])
-        st.altair_chart(chart.properties(height=40 * len(fdf) + 30), width="stretch")
+        rdf = pd.DataFrame([{"rule": rule_label(r), "pass %": 100 * (pooled_scored - counts.get(r, 0)) / pooled_scored,
+                             "failed reps": counts.get(r, 0)} for r in rules])
+        base = alt.Chart(rdf).encode(y=alt.Y("rule:N", sort=alt.EncodingSortField("pass %", order="ascending"),
+                                             title=None))
+        bars = base.mark_bar(color=TEAL).encode(
+            x=alt.X("pass %:Q", title=f"Reps passing the rule (% of {pooled_scored} scored, all sessions)",
+                    scale=alt.Scale(domain=[0, 100])),
+            tooltip=["rule", alt.Tooltip("pass %:Q", format=".0f"), "failed reps"])
+        labels = base.mark_text(align="left", dx=4, color="#10231F").encode(
+            x="pass %:Q", text=alt.Text("pass %:Q", format=".0f"))
+        st.altair_chart((bars + labels).properties(height=40 * len(rdf) + 30), width="stretch")
+        st.caption("Weakest rule at the top. Good form counts a rep only when every rule passed. "
+                   + ("Experimental rules are not scored." if rules_module.experimental_rules(config) else ""))
 
     st.markdown("#### Sessions")
     table = df.assign(date=df["date"].map(lambda d: d.strftime("%d %b %Y %H:%M") if d is not None else ""))

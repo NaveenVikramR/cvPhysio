@@ -11,6 +11,7 @@ from src import rules as rules_module
 from src.feature_extraction import EXERCISES
 from src.feedback import draw_overlay
 from src.pipeline import Session, build_smoother
+from ui.overlay import draw_pose_overlay
 from ui.sources import WEBCAM, FrameClock, open_source, source_picker
 from ui.components import chip, current_exercise, hero, kpi, load_reference_for, nice_time, require_patient
 
@@ -44,6 +45,8 @@ def render() -> None:
 
     recording = st.session_state.get("reference_recording", False)
     source = source_picker("reference_source", disabled=recording)
+    mirror = st.toggle("Mirror view", value=source is None or source.kind == WEBCAM, key="reference_mirror",
+                       help="Flip the picture like a mirror. Display only; the reference is unaffected.")
     c1, c2, c3 = st.columns([1.2, 1.4, 1.2])
     k = int(c1.number_input("Reps to capture", min_value=2, max_value=10, value=rules_module.DEFAULT_REFERENCE_K,
                             disabled=recording))
@@ -80,6 +83,7 @@ def render() -> None:
     session = Session(exercise)
     session.start()
     smoother = build_smoother()
+    space = pose_estimation.load_config().get("landmark_space", "world")
     required_roles = rules_module.required_joint_roles(exercise)
     collected = []
     try:
@@ -92,7 +96,8 @@ def render() -> None:
                     st.session_state.reference_note = (f"The clip ended after {len(collected)} of {k} reps, "
                                                        "so nothing was saved. Choose a longer clip or fewer reps.")
                 break
-            landmarks = pose_estimation.get_pose_landmarks(frame)
+            normalized, world = pose_estimation.get_pose_landmarks_pair(frame)
+            landmarks = world if space == "world" else normalized
             event, payload, visible, _failed = session.process_frame(landmarks, smoother, clock.next(),
                                                                      required_roles)
             if event == "rep_complete":
@@ -108,7 +113,8 @@ def render() -> None:
                                  f"<div class='cv-big'>{len(collected)}<span style='font-size:1.6rem;"
                                  f"color:#5b7570'> / {k}</span></div><div>{message}</div></div>",
                                  unsafe_allow_html=True)
-            frame_slot.image(draw_overlay(frame, message, None), channels="BGR", width="stretch")
+            shown = draw_pose_overlay(frame, normalized, exercise, session.parallel.get("last"), {}, mirror=mirror)
+            frame_slot.image(draw_overlay(shown, message, None), channels="BGR", width="stretch")
     finally:
         session.stop()
         capture.release()

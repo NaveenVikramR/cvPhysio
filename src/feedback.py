@@ -24,9 +24,13 @@ def low_visibility_message(failed_landmarks: list[int]) -> str:
 
 
 def draw_overlay(frame, text: str, is_correct: bool | None):
+    """Status line at the top left. Text size follows the frame width (0.8
+    at 640 px, as before), so it stays readable on 720p/1080p video."""
     color = (0, 200, 0) if is_correct else (0, 0, 220) if is_correct is False else (0, 165, 255)
+    k = max(1.0, frame.shape[1] / 640)
     return cv2.putText(
-        frame, text, (10, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.8, color, 2, cv2.LINE_AA
+        frame, text, (int(10 * k), int(30 * k)), cv2.FONT_HERSHEY_SIMPLEX, 0.8 * k, color, max(2, int(2 * k)),
+        cv2.LINE_AA
     )
 
 

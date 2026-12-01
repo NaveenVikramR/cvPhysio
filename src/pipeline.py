@@ -238,6 +238,14 @@ def process_frame(detector: RepDetector, parallel: dict, landmarks, exercise: st
 
     angle_deg = features["angle_deg"] if features else None
     side = features["side"] if features else None
+    # The latest per-frame values, exactly as computed above (after
+    # smoothing and the confidence gate), for display only -- the UI's live
+    # angle readouts. Nothing in scoring reads this.
+    parallel["last"] = {
+        "visible": visible, "angle_deg": angle_deg, "side": side,
+        "elbow_deg": None if elbow_val is None or math.isnan(elbow_val) else elbow_val,
+        "trunk_deg": None if trunk_val is None or math.isnan(trunk_val) else trunk_val,
+    }
 
     prev_state = detector.state
     event, payload = detector.update(visible, angle_deg, side, failed)

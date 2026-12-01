@@ -43,7 +43,7 @@ class DiscardRecord:
 class SessionTracker:
     def __init__(self, user_id: str, exercise: str, camera_info: dict | None = None,
                  scoring_mode: str | None = None, reference_name: str | None = None,
-                 input_source: str = "webcam"):
+                 input_source: str = "webcam", checked_rules: list[str] | None = None):
         """camera_info, if given: {"width": int, "height": int, "fps":
         float} -- the resolution/fps the live webcam actually reported
         (cv2.VideoCapture.get(), after opening it), not a configured or
@@ -59,6 +59,9 @@ class SessionTracker:
         # camera -- kept in the summary so a replay is never mistaken for a
         # patient's real session.
         self.input_source = input_source
+        # The rules that decided pass/fail this session (experimental ones
+        # left out), so the summary can give a pass rate per rule.
+        self.checked_rules = list(checked_rules) if checked_rules else None
         self.started_at = datetime.now(timezone.utc)
         self.reps: list[RepRecord] = []
         self.discards: list[DiscardRecord] = []
@@ -89,6 +92,9 @@ class SessionTracker:
             "input": self.input_source,
             "failed_rule_counts": dict(Counter(rule for r in self.reps for rule in r.failed_rules.split(";") if rule)),
         }
+        if self.checked_rules is not None:
+            result["checked_rules"] = self.checked_rules
+            result["rule_pass_pct"] = rule_pass_rates(result)
         if self.scoring_mode is not None:
             result["scoring_mode"] = self.scoring_mode
             result["reference"] = self.reference_name
@@ -121,6 +127,20 @@ class SessionTracker:
         summary_path = path.with_suffix(".summary.json")
         summary_path.write_text(json.dumps(self.summary(), indent=2))
         return path
+
+
+def rule_pass_rates(summary: dict, rules: list[str] | None = None) -> dict[str, float | None]:
+    """Per rule: % of scored reps (pass + fail; unscored reps excluded, as
+    in accuracy_pct) on which that rule passed. `rules` defaults to the
+    summary's "checked_rules". {} when the session logged no per-rule
+    data (sessions before per-rule logging, or the classifier scorer);
+    a rule maps to None when no rep was scored."""
+    rules = rules if rules is not None else summary.get("checked_rules")
+    if not rules or "failed_rule_counts" not in summary:
+        return {}
+    scored = (summary.get("passed_reps") or 0) + (summary.get("failed_reps") or 0)
+    counts = summary["failed_rule_counts"]
+    return {r: (round(100 * (scored - counts.get(r, 0)) / scored, 1) if scored else None) for r in rules}
 
 
 _STAMP = re.compile(r"_(\d{8}T\d{6}Z)$")

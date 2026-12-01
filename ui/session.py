@@ -19,8 +19,9 @@ from src.feedback import SpeechFeedback, draw_overlay, message_for_result, rule_
 from src.pipeline import Session, build_smoother, load_classifier_for_live_use
 from src.statuses import RuleStatus
 from src.tracking import DiscardRecord, RepRecord, SessionTracker
+from ui.overlay import draw_pose_overlay, rule_colours
 from ui.sources import WEBCAM, FrameClock, open_source, source_picker
-from ui.components import (chip, current_exercise, hero, kpi, load_reference_for, require_patient,
+from ui.components import (chip, current_exercise, hero, rule_breakdown, kpi, load_reference_for, require_patient,
                            verdict_html)
 
 CLASSIFIER_WARNING = ("Classifier scoring was trained on UI-PRMD Kinect recordings, not webcam video, and is "
@@ -57,21 +58,16 @@ def _status_chip(session: Session, landmarks, visible) -> str:
 
 def _summary_view(summary: dict) -> None:
     st.markdown("### Session complete")
-    scored = summary["passed_reps"] + summary["failed_reps"]
     c1, c2, c3, c4 = st.columns(4)
     kpi(c1, summary["total_reps"], "reps")
-    kpi(c2, f"{summary['accuracy_pct']:.0f}%" if summary.get("accuracy_pct") is not None else "n/a", "good form")
+    kpi(c2, f"{summary['accuracy_pct']:.0f}%" if summary.get("accuracy_pct") is not None else "n/a",
+        "good form (every rule passed)")
     kpi(c3, summary["failed_reps"], "need adjustment")
     kpi(c4, summary["insufficient_data_reps"], "not scored")
-    faults = summary.get("failed_rule_counts") or {}
-    if faults:
-        st.markdown("**What to work on**")
-        for rule, n in sorted(faults.items(), key=lambda kv: -kv[1]):
-            st.progress(min(1.0, n / max(scored, 1)), text=f"{rule_label(rule)}: {n} of {scored} scored reps")
-    elif scored:
-        st.success("Every scored rep was within range. Well done.")
+    rule_breakdown(summary)
     source = summary.get("input", "webcam")
-    replay = f" Input: replay of {source.removeprefix('replay:')}, labelled as such in the history."         if source.startswith("replay:") else ""
+    replay = (f" Input: replay of {source.removeprefix('replay:')}, labelled as such in the history."
+              if source.startswith("replay:") else "")
     st.caption(f"Saved to the patient's history ({summary.get('scoring_mode', 'absolute')} scoring).{replay}")
 
 
@@ -109,6 +105,10 @@ def render(scorer: str) -> None:
     c1, c2, c3, c4 = st.columns([1.2, 1.2, 1.4, 1.2])
     target = c1.number_input("Target reps", min_value=1, max_value=50, value=10, disabled=running)
     c2.toggle("Voice feedback", value=True, key="voice_on")
+    o1, o2, _ = st.columns([1.2, 1.2, 2.6])
+    show_skeleton = o1.toggle("Show skeleton and angles", value=True, key="show_skeleton")
+    mirror = o2.toggle("Mirror view", value=source is None or source.kind == WEBCAM, key="mirror_view",
+                       help="Flip the picture like a mirror. Display only; scoring is unaffected.")
     if c3.button("Start session", type="primary", disabled=running or source is None, icon=":material/play_arrow:"):
         st.session_state.session_running = True
         st.session_state.pop("last_session_summary", None)
@@ -149,7 +149,8 @@ def render(scorer: str) -> None:
     tracker = SessionTracker(user_id=pid, exercise=exercise, camera_info=camera_info,
                              scoring_mode=(rules_config or {}).get("mode", "absolute") if rules_config else "classifier",
                              reference_name=reference["name"] if reference else None,
-                             input_source=source.label)
+                             input_source=source.label,
+                             checked_rules=rules_module.validated_rules(exercise, rules_config) if rules_config else None)
     clock = FrameClock(fps, live)
     pose_estimation.reset_tracking()  # a new session is a new video: no tracking state from earlier use
     session = Session(exercise)
@@ -159,6 +160,9 @@ def render(scorer: str) -> None:
     cooldown = rules_module.CueCooldown(rules_config["cue_cooldown_s"]["value"]) if rules_config else None
     reps = good = 0
     last_status = None
+    last_result = None  # the last scored rep, for the overlay's joint colours
+    space = pose_estimation.load_config().get("landmark_space", "world")
+    rule_ids = rules_module.RULE_IDS_BY_EXERCISE[exercise] if rules_config else []
     overlay_text, overlay_ok = "Hold still in the start position", None
 
     def draw_counter():
@@ -178,7 +182,8 @@ def render(scorer: str) -> None:
                     st.error("Lost the camera feed.")
                 break  # a replay simply ended: save and summarise like Stop
             t = clock.next()
-            landmarks = pose_estimation.get_pose_landmarks(frame)
+            normalized, world = pose_estimation.get_pose_landmarks_pair(frame)  # one inference, both spaces
+            landmarks = world if space == "world" else normalized  # what get_pose_landmarks() would return
             event, payload, visible, failed = session.process_frame(landmarks, smoother, t, required_roles)
             if event == "rep_complete":
                 reps += 1
@@ -187,6 +192,7 @@ def render(scorer: str) -> None:
                     rep = {k: payload[k] for k in ("angle_deg", "elbow_angle_deg", "trunk_lean_deg", "valid_fraction")}
                     result = rules_module.score_rep(rep, rules_config, clock.rate(), reference=reference)
                     verdict = rules_module.reliable_verdict(result, rules_config)
+                    last_result = result
                     good += verdict["status"] == RuleStatus.PASS.value
                     tracker.add_rep(RepRecord(exercise=exercise, side=side, angle_deg=max(rep["angle_deg"]),
                                               status=verdict["status"], confidence=None,
@@ -235,7 +241,12 @@ def render(scorer: str) -> None:
                 text, ok_flag = message_for_result(None, failed), None
             else:
                 text, ok_flag = overlay_text, overlay_ok
-            frame_slot.image(draw_overlay(frame, text, ok_flag), channels="BGR", width="stretch")
+            if show_skeleton:
+                shown = draw_pose_overlay(frame, normalized, exercise, session.parallel.get("last"),
+                                          rule_colours(rule_ids, last_result, experimental), mirror=mirror)
+            else:
+                shown = cv2.flip(frame, 1) if mirror else frame
+            frame_slot.image(draw_overlay(shown, text, ok_flag), channels="BGR", width="stretch")
     finally:
         # Runs on Stop, on reaching the target, on a page switch (Streamlit
         # interrupts this run), and on errors. A rep still in progress is
