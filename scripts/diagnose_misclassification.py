@@ -34,7 +34,7 @@ from src.feature_extraction import (
     select_side,
 )
 from src.pipeline import RepDetector
-from src.pose_estimation import get_pose_landmarks
+from src.pose_estimation import get_pose_landmarks, reset_tracking
 
 ROOT = Path(__file__).resolve().parent.parent
 SCRATCH = ROOT / "scratch"
@@ -63,6 +63,7 @@ def process_clip(video_path: str, exercise: str, clf: CorrectnessClassifier):
     - rep_rows: list of dicts, one per completed rep (features + proba + timing)
     - frame_trace: list of (frame_idx, time_sec, state, angle_deg or None) for every frame
     """
+    reset_tracking()  # fresh tracking state per video (see pose_estimation.reset_tracking)
     cap = cv2.VideoCapture(video_path)
     fps = cap.get(cv2.CAP_PROP_FPS) or 30.0
     detector = RepDetector()
@@ -244,6 +245,7 @@ def example_landmark_frames(exercise: str, live_video_path: str):
     and one from the TRAINING path (FK-reconstructed), printed side by
     side to confirm identical role-index structure."""
     # live
+    reset_tracking()  # fresh tracking state per video (see pose_estimation.reset_tracking)
     cap = cv2.VideoCapture(live_video_path)
     live_landmarks = None
     while True:

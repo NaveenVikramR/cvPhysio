@@ -46,7 +46,7 @@ from src.dataset_loader import (
 )
 from src.feature_extraction import LEFT, check_confidence, select_side
 from src.pipeline import RepDetector
-from src.pose_estimation import get_pose_landmarks
+from src.pose_estimation import get_pose_landmarks, reset_tracking
 
 RAW_DIR = "data/ui_prmd"
 MOVEMENT = 9
@@ -95,6 +95,7 @@ def training_group_ranges(is_correct: bool) -> list[float]:
 
 
 def live_clip_rep_ranges(video_path: str, RepDetectorClass) -> list[float]:
+    reset_tracking()  # fresh tracking state per video (see pose_estimation.reset_tracking)
     cap = cv2.VideoCapture(video_path)
     detector = RepDetectorClass()
     proxy_buf = []

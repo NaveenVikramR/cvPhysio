@@ -31,7 +31,7 @@ from src.dataset_loader import _fk_frame_to_landmarks, discover_rep_files, forwa
 import pandas as pd
 from src.feature_extraction import check_confidence, compute_elbow_angle, extract_features, select_side
 from src.pipeline import RepDetector
-from src.pose_estimation import get_pose_landmarks
+from src.pose_estimation import get_pose_landmarks, reset_tracking
 
 CLIP = "data/recordings/shoulderAbduction1.mp4"
 EXERCISE = "shoulder_abduction"
@@ -45,6 +45,7 @@ def extract_live_rep():
     frame + landmarks at each contributing frame, so the exact frame at
     the rep's elbow-angle minimum can be recovered afterward."""
     RepDetectorClass = RepDetector
+    reset_tracking()  # fresh tracking state per video (see pose_estimation.reset_tracking)
     cap = cv2.VideoCapture(CLIP)
     fps = cap.get(cv2.CAP_PROP_FPS) or 30.0
     detector = RepDetectorClass()

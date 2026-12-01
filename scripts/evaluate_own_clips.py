@@ -315,6 +315,7 @@ def process_clip_reps(video_path: Path, exercise: str) -> tuple[list[dict], floa
     from src import pose_estimation
     from src.pipeline import Session, build_smoother
 
+    pose_estimation.reset_tracking()  # fresh tracking state per video (see pose_estimation.reset_tracking)
     cap = cv2.VideoCapture(str(video_path))
     if not cap.isOpened():
         raise RuntimeError(f"Could not open video: {video_path}")

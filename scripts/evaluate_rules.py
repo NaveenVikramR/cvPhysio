@@ -76,6 +76,7 @@ def read_manifest(path: Path) -> list[dict]:
 
 def score_clip(clip_path: str, exercise: str, config: dict, required_roles, RepDetectorClass, process_frame) -> tuple[list[dict], float]:
     """Returns (list of score_rep() results, measured fps) for one clip."""
+    pose_estimation.reset_tracking()  # fresh tracking state per video (see pose_estimation.reset_tracking)
     cap = cv2.VideoCapture(clip_path)
     fps = cap.get(cv2.CAP_PROP_FPS) or 30.0
     detector = RepDetectorClass()
@@ -108,6 +109,7 @@ def score_clip(clip_path: str, exercise: str, config: dict, required_roles, RepD
 def measure_fps(clip_path: str, exercise: str, config: dict, required_roles, RepDetectorClass, process_frame) -> float:
     """Real measured frames/sec of the full live loop (pose + smoothing-
     off + confidence + RepDetector + rules scoring) on one clip."""
+    pose_estimation.reset_tracking()  # fresh tracking state per video (see pose_estimation.reset_tracking)
     cap = cv2.VideoCapture(clip_path)
     fps = cap.get(cv2.CAP_PROP_FPS) or 30.0
     detector = RepDetectorClass()

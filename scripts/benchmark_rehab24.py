@@ -453,6 +453,7 @@ def part_e_fps(video_path: Path) -> float | None:
     if RESCORE_ONLY:
         return None
     required_roles = rules_module.required_joint_roles()
+    pose_estimation.reset_tracking()  # fresh tracking state per video (see pose_estimation.reset_tracking)
     cap = cv2.VideoCapture(str(video_path))
     fps = cap.get(cv2.CAP_PROP_FPS) or 30.0  # must read before release() -- a released capture returns -1 (truthy!)
     detector = RepDetector()

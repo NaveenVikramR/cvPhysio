@@ -33,6 +33,7 @@ def gather_stats(video_path: Path, exercise: str) -> dict:
     from src import pose_estimation
     from src.pipeline import Session, build_smoother
 
+    pose_estimation.reset_tracking()  # fresh tracking state per video (see pose_estimation.reset_tracking)
     cap = cv2.VideoCapture(str(video_path))
     if not cap.isOpened():
         return {"n_frames": 0}

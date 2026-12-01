@@ -27,7 +27,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from src import rules as rules_module
 from src import smoothing as smoothing_module
 from src.pipeline import RepDetector, process_frame
-from src.pose_estimation import get_pose_landmarks
+from src.pose_estimation import get_pose_landmarks, reset_tracking
 from scripts.evaluate_rules import read_manifest
 
 MANIFEST_PATH = Path("data/clips_manifest.csv")
@@ -44,6 +44,7 @@ PASS_MIN_STD_REDUCTION_FRAC = 0.30
 def run_clip(clip_path: str, exercise: str, smoother, required_roles, RepDetectorClass, process_frame) -> dict:
     """Returns per-rep angle_deg sequences and end-frame indices, for one
     clip, with or without smoothing."""
+    reset_tracking()  # fresh tracking state per video (see pose_estimation.reset_tracking)
     cap = cv2.VideoCapture(clip_path)
     fps = cap.get(cv2.CAP_PROP_FPS) or 30.0
     detector = RepDetectorClass()

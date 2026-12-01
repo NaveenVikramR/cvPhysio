@@ -44,7 +44,7 @@ from scripts.benchmark_rehab24 import (
 from src.pipeline import RepDetector, process_frame
 from src import rules as rules_module
 from src.feature_extraction import compute_angle, compute_elbow_angle
-from src.pose_estimation import get_pose_landmarks
+from src.pose_estimation import get_pose_landmarks, reset_tracking
 
 CALIBRATION_SUBJECTS = [1, 2, 6]
 RESULTS_DIR = Path("results")
@@ -102,6 +102,7 @@ def run_repdetector_tracked(video_path: Path, RepDetectorClass, process_frame,
     frame_start/frame_end (inclusive), if given, restrict which frames of
     the video are fed in -- used by the span-restricted re-run."""
     required_roles = rules_module.required_joint_roles()
+    reset_tracking()  # fresh tracking state per video (see pose_estimation.reset_tracking)
     cap = cv2.VideoCapture(str(video_path))
     fps = cap.get(cv2.CAP_PROP_FPS) or 30.0
     total_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
@@ -203,6 +204,7 @@ def plot_angle_with_rep_boundaries(video_path: Path, video_id: str, camera: str,
     RepDetectorClass = RepDetector
     required_roles = rules_module.required_joint_roles()
 
+    reset_tracking()  # fresh tracking state per video (see pose_estimation.reset_tracking)
     cap = cv2.VideoCapture(str(video_path))
     fps = cap.get(cv2.CAP_PROP_FPS) or 30.0
     detector = RepDetectorClass()
@@ -274,6 +276,7 @@ def full_recording_angle_series(video_path: Path, video_id: str) -> tuple[np.nda
     from src.feature_extraction import extract_features
 
     joints = load_mocap_joints(video_id)
+    reset_tracking()  # fresh tracking state per video (see pose_estimation.reset_tracking)
     cap = cv2.VideoCapture(str(video_path))
     fps = cap.get(cv2.CAP_PROP_FPS) or 30.0
     mp_vals = []

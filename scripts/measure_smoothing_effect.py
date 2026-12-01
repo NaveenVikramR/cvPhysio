@@ -24,7 +24,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from src import rules as rules_module
 from src import smoothing as smoothing_module
 from src.pipeline import RepDetector, process_frame
-from src.pose_estimation import get_pose_landmarks
+from src.pose_estimation import get_pose_landmarks, reset_tracking
 
 CLIP = "data/recordings/shoulderAbduction1.mp4"
 EXERCISE = "shoulder_abduction"
@@ -33,6 +33,7 @@ EXERCISE = "shoulder_abduction"
 def run_clip(smoother, fps: float) -> dict:
     RepDetectorClass = RepDetector
     required_roles = rules_module.required_joint_roles()
+    reset_tracking()  # fresh tracking state per video (see pose_estimation.reset_tracking)
     cap = cv2.VideoCapture(CLIP)
     detector = RepDetectorClass()
     parallel = {"elbow": [], "trunk": [], "total_frames": 0}
@@ -77,6 +78,7 @@ def run_clip(smoother, fps: float) -> dict:
 
 def main() -> None:
     config = smoothing_module.load_config()
+    reset_tracking()  # fresh tracking state per video (see pose_estimation.reset_tracking)
     cap = cv2.VideoCapture(CLIP)
     fps = cap.get(cv2.CAP_PROP_FPS) or 30.0
     cap.release()

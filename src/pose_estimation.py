@@ -53,14 +53,34 @@ if not _MODEL_PATH.exists():
         f"(~5.8MB; gitignored, not committed -- see docs/laptop_setup.md)."
     )
 
-_landmarker = PoseLandmarker.create_from_options(PoseLandmarkerOptions(
-    base_options=BaseOptions(model_asset_path=str(_MODEL_PATH)),
-    running_mode=RunningMode.VIDEO,
-    min_pose_detection_confidence=0.5,
-    min_tracking_confidence=0.5,
-))
+def _create_landmarker() -> PoseLandmarker:
+    return PoseLandmarker.create_from_options(PoseLandmarkerOptions(
+        base_options=BaseOptions(model_asset_path=str(_MODEL_PATH)),
+        running_mode=RunningMode.VIDEO,
+        min_pose_detection_confidence=0.5,
+        min_tracking_confidence=0.5,
+    ))
+
+
+_landmarker = _create_landmarker()
 
 _next_timestamp_ms = 0
+
+
+def reset_tracking() -> None:
+    """Start a fresh landmarker with no tracking state, as if this
+    process had just started. VIDEO mode carries tracking state from one
+    frame to the next, so without this the LAST frames of the previous
+    video seed the first frames of the next one: the same clip gave 6
+    reps after one clip and 5 after another in the same process
+    (rot_eval_fault_smallarc_01.mp4, 2026-12-01). Every script that
+    processes several separate videos must call this before each one,
+    so each video's result is independent of which videos ran before it.
+    A live webcam stream is one continuous video and never needs it."""
+    global _landmarker, _next_timestamp_ms
+    _landmarker.close()
+    _landmarker = _create_landmarker()
+    _next_timestamp_ms = 0
 
 LANDMARK_SPACES = ("world", "normalized")
 

@@ -23,9 +23,15 @@ import cv2
 import mediapipe as mp
 import numpy as np
 
-from src.pose_estimation import _MODEL_PATH, get_pose_landmarks_pair
+from src.pose_estimation import _MODEL_PATH, get_pose_landmarks_pair, reset_tracking
 
 CACHE_DIR = Path("results/cache")
+
+# Part of the cache key. "fresh-per-video": landmarks built with a fresh
+# landmarker per video (pose_estimation.reset_tracking()). Entries built
+# before that carried tracking state over from whichever video ran
+# previously, so they get a different key and are rebuilt, never reused.
+CACHE_FORMAT = "fresh-per-video"
 
 _model_hash_cache: str | None = None
 
@@ -45,7 +51,7 @@ def mediapipe_version() -> str:
 
 def cache_key(video_path: Path) -> str:
     size = video_path.stat().st_size
-    raw = f"{video_path.name}|{size}|{mediapipe_version()}|{model_file_hash()}"
+    raw = f"{video_path.name}|{size}|{mediapipe_version()}|{model_file_hash()}|{CACHE_FORMAT}"
     return hashlib.sha256(raw.encode()).hexdigest()[:24]
 
 
@@ -90,6 +96,7 @@ def build_cache(video_path: Path) -> dict:
     is the only place that both builds and saves, so a direct caller of
     build_cache() can never accidentally skip the save step inconsistently.
     """
+    reset_tracking()
     cap = cv2.VideoCapture(str(video_path))
     fps = cap.get(cv2.CAP_PROP_FPS) or 30.0  # read before release() -- a released capture returns -1 (truthy!)
     width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
