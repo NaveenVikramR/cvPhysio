@@ -25,7 +25,7 @@ import cv2
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from src import clip_qc  # noqa: E402
+from src import clip_qc, clip_recorder  # noqa: E402
 from src import rules as rules_module  # noqa: E402
 
 
@@ -41,7 +41,7 @@ def gather_stats(video_path: Path, exercise: str) -> dict:
     stats = {"video_fps": fps, "width": int(cap.get(cv2.CAP_PROP_FRAME_WIDTH)),
              "height": int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT)), "n_frames": 0,
              "frames_with_pose": 0, "frames_visible": 0, "calibrated": False,
-             "calibration_hint": None, "reps": [], "discards": []}
+             "calibration_hint": None, "reps": [], "discards": [], "rest_deg": None}
     required_roles = rules_module.required_joint_roles(exercise)
     session = Session(exercise)
     session.start()
@@ -57,6 +57,8 @@ def gather_stats(video_path: Path, exercise: str) -> dict:
         stats["frames_visible"] += bool(visible)
         if session.detector.state != "CALIBRATING":
             stats["calibrated"] = True
+            if stats["rest_deg"] is None and session.detector.baseline is not None:
+                stats["rest_deg"] = float(session.detector.baseline)  # the still start position's angle
         elif stats["calibration_hint"] is None:
             stats["calibration_hint"] = session.detector.calibration_hint()
         if event == "rep_complete":
@@ -90,7 +92,13 @@ def main(argv=None) -> dict:
     stats.update({"header_fps": args.header_fps, "measured_fps": args.measured_fps,
                   "dropped_frames": args.dropped_frames})
     min_valid = rules_module.load_config(args.exercise)["min_valid_fraction"]["value"]
-    result = clip_qc.assess(stats, args.role, args.intended, args.expected_reps, min_valid)
+    reference_rest = None
+    if args.role != "reference":  # compare the start position with this subject's reference clip
+        ref_shot = next(s for s in clip_recorder.shot_list(args.exercise) if s.role == "reference")
+        ref_result = clip_qc.load_result(Path(args.clip).with_name(clip_recorder.clip_filename(args.exercise, ref_shot)))
+        reference_rest = (ref_result or {}).get("stats", {}).get("rest_deg")
+    result = clip_qc.assess(stats, args.role, args.intended, args.expected_reps, min_valid,
+                            reference_rest_deg=reference_rest)
     result.update({"clip": Path(args.clip).as_posix(), "exercise": args.exercise, "role": args.role,
                    "intended": args.intended, "expected_reps": args.expected_reps,
                    "spoken": clip_qc.spoken_summary(result), "stats": stats,

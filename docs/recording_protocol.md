@@ -107,8 +107,18 @@ Example filenames: `abd_reference_correct_01.mp4`,
 ### Shoulder internal-external rotation (`rot_`)
 
 Upper arm out to the side at shoulder height, elbow bent at about 90
-degrees, forearm rotating up and down (UI-PRMD movement 9). Same roles
-and rep counts as abduction; the faults differ.
+degrees, forearm rotating forward and down from pointing straight up and
+back (UI-PRMD movement 9). Same roles and rep counts as abduction; the
+faults differ.
+
+**Start position, every rotation clip:** forearm pointing straight up,
+held still for about 1 s before the first rep, and back to it after every
+rep. The rep detector measures each rep against the angle held at the
+start, so clips started from different positions can't be compared
+(own clips once started forearm-midway in one clip and forearm-up in
+another, and the derived tempo tolerance came out at 0.77). The clip
+check now re-records any clip whose start angle is more than 20 degrees
+from the subject's reference clip.
 
 | role | intended | reps | purpose |
 |---|---|---|---|

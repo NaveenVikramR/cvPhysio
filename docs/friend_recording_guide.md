@@ -59,8 +59,9 @@ upright. About 2-3 seconds per rep.
 
 Starting position: standing facing the camera, upper arm out to the
 side at shoulder height, elbow bent at a right angle, forearm pointing
-forward. A correct rep: rotate the forearm up, then down, through a
-comfortable full arc, back to the start. Keep the elbow bent and the
+**straight up**. Start every rotation clip this way. A correct rep:
+rotate the forearm forward and down through a comfortable full arc, then
+back up to pointing straight up. Keep the elbow bent and the
 torso upright. About 2-3 seconds per rep.
 
 | file name | reps | what to do |

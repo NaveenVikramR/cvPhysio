@@ -69,9 +69,16 @@ _ABD_CORRECT = ("Stand facing the camera, arm relaxed at your side. Raise it out
                 "elbow straight, up to about shoulder height or a little above, then lower it "
                 "slowly. Keep your torso upright. About 2-3 seconds per rep.")
 _ROT_CORRECT = ("Stand facing the camera. Keep the upper arm out to the side at shoulder height "
-                "with the elbow bent at a right angle. Rotate the forearm up and then down "
-                "through a comfortable full arc, keeping the elbow bent and your torso upright. "
-                "About 2-3 seconds per rep.")
+                "with the elbow bent at a right angle. Rotate the forearm forward and down "
+                "through a comfortable full arc and back up, keeping the elbow bent and your "
+                "torso upright. About 2-3 seconds per rep.")
+# Every rotation clip starts from, and returns to, the same rest position. The
+# rep detector measures each rep against the angle held still at the start;
+# clips started from different positions are not comparable (own clips: the
+# reference started forearm-midway, the calibration forearm-up, so their reps
+# differed by ~50% and the derived tempo tolerance came out at 0.77).
+_ROT_START = ("START POSITION: forearm pointing straight up, held still for about 1 s before the "
+              "first rep, and back to it after every rep. ")
 
 SHOT_LISTS: dict[str, list[Shot]] = {
     "shoulder_abduction": [
@@ -106,6 +113,12 @@ SHOT_LISTS: dict[str, list[Shot]] = {
 }
 
 
+
+# Prefix every rotation instruction with the shared start position.
+SHOT_LISTS["shoulder_rotation"] = [
+    Shot(shot.role, shot.intended, shot.reps, _ROT_START + shot.instruction, shot.expected_rule)
+    for shot in SHOT_LISTS["shoulder_rotation"]
+]
 def shot_list(exercise: str) -> list[Shot]:
     if exercise not in SHOT_LISTS:
         raise ValueError(f"No shot list for exercise {exercise!r}; must be one of {list(SHOT_LISTS)}")

@@ -31,10 +31,16 @@ MIN_VISIBLE_FRAME_FRACTION = 0.7  # share of frames with every required landmark
 FPS_MISMATCH_FRAC = 0.03
 PROTOCOL_FPS = 30.0
 PROTOCOL_FPS_TOLERANCE = 0.10  # beyond this, warn: the rep detector's frame-count limits assume ~30 fps
+# Every rep is measured against the angle held still at the start of the clip,
+# so a subject's clips must start from the same position as their reference
+# clip. Own rotation clips started forearm-midway (~90 deg) vs forearm-up
+# (~152 deg): their reps were not comparable and the derived tempo tolerance
+# came out at 0.77. Beyond this difference the clip is re-recorded.
+START_POSITION_TOLERANCE_DEG = 20.0
 
 
 def assess(stats: dict, role: str, intended: str, expected_reps: int,
-           min_valid_fraction: float) -> dict:
+           min_valid_fraction: float, reference_rest_deg: float | None = None) -> dict:
     """stats keys (from scripts/check_clip.py):
       n_frames, video_fps, width, height,
       frames_with_pose, frames_visible  (counts),
@@ -42,7 +48,11 @@ def assess(stats: dict, role: str, intended: str, expected_reps: int,
       calibration_hint (str | None),
       reps: [{"valid_fraction": float, "end_frame": int}, ...],
       discards: [{"reason_code": str, "frame": int}, ...],
-      header_fps, measured_fps, dropped_frames  (from the recorder; may be None).
+      header_fps, measured_fps, dropped_frames  (from the recorder; may be None),
+      rest_deg (the still start position's angle; may be None).
+    reference_rest_deg: rest_deg of the same subject's reference clip, if
+    checked; a non-reference clip more than START_POSITION_TOLERANCE_DEG
+    away from it must be re-recorded.
     Returns {"verdict", "problems": [...], "warnings": [...], "facts": [...]}.
     `problems` are reasons to re-record; `warnings` need a human look.
     """
@@ -84,6 +94,15 @@ def assess(stats: dict, role: str, intended: str, expected_reps: int,
         problems.append("The rep detector never found a still start position, so no reps can be counted. "
                         "Hold the start position still for about 1 s before the first rep."
                         + (f" ({hint})" if hint else ""))
+
+    rest = stats.get("rest_deg")
+    if rest is not None:
+        facts.append(f"start position {rest:.0f} deg")
+    if role != "reference" and rest is not None and reference_rest_deg is not None             and abs(rest - reference_rest_deg) > START_POSITION_TOLERANCE_DEG:
+        problems.append(f"The start position ({rest:.0f} deg) differs from the reference clip's "
+                        f"({reference_rest_deg:.0f} deg) by more than {START_POSITION_TOLERANCE_DEG:.0f} deg, "
+                        "so its reps can't be compared with the reference. Start from the same position "
+                        "as the reference clip and hold it still for about 1 s.")
 
     reps = stats.get("reps", [])
     n_reps = len(reps)

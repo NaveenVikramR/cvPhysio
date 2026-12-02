@@ -122,3 +122,14 @@ def test_low_fps_is_a_warning():
     r = clip_qc.assess(good_stats(video_fps=16.6, header_fps=16.6, measured_fps=16.6), "eval", "correct", 10, 0.7)
     assert r["verdict"] == "check" and "16.6 fps" in r["warnings"][0]
     assert clip_qc.assess(good_stats(video_fps=29.0), "eval", "correct", 10, 0.7)["verdict"] == "ok"
+
+
+def test_start_position_must_match_reference():
+    ok = clip_qc.assess(good_stats(rest_deg=150.0), "calibration", "correct", 10, 0.7, reference_rest_deg=145.0)
+    assert ok["verdict"] == "ok" and any("start position 150" in f for f in ok["facts"])
+    bad = clip_qc.assess(good_stats(rest_deg=152.0), "calibration", "correct", 10, 0.7, reference_rest_deg=90.0)
+    assert bad["verdict"] == "re-record" and any("start position" in p for p in bad["problems"])
+    # the reference itself, or no reference checked yet: nothing to compare
+    assert clip_qc.assess(good_stats(rest_deg=90.0), "reference", "correct", 10, 0.7,
+                          reference_rest_deg=150.0)["verdict"] == "ok"
+    assert clip_qc.assess(good_stats(rest_deg=90.0), "eval", "correct", 10, 0.7)["verdict"] == "ok"
