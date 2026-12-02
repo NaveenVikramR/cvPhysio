@@ -89,3 +89,13 @@ def test_abduction_config_supports_reference_relative():
            "trunk_lean_deg": [8.0] * 90, "valid_fraction": 1.0}
     result = rules.score_rep(rep, cfg, 30.0, reference=ref)
     assert result["warning"] is None and result["status"] == "pass"
+
+
+def test_reference_feature_version():
+    """References from before the x/y trunk angle (no feature_version) are flagged stale."""
+    ref = rules.build_reference("r", "shoulder_abduction",
+                                [{"angle_deg": [10.0, 90.0, 10.0], "elbow_angle_deg": [170.0] * 3,
+                                  "trunk_lean_deg": [3.0] * 3}], 30.0)
+    assert ref["feature_version"] == rules.REFERENCE_FEATURE_VERSION and rules.reference_is_current(ref)
+    old = {k: v for k, v in ref.items() if k != "feature_version"}
+    assert not rules.reference_is_current(old)

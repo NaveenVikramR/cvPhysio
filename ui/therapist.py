@@ -16,6 +16,13 @@ from ui.components import chip, esc, hero, history_frame, kpi, load_reference_fo
 TEAL = "#0F766E"
 
 
+def _ref_state(pid: str, exercise: str) -> str:
+    ref = load_reference_for(pid, exercise)
+    if ref is None:
+        return "no"
+    return "yes" if rules_module.reference_is_current(ref) else "out of date"
+
+
 def overview_table(patients: list[dict]) -> pd.DataFrame:
     rows = []
     for p in patients:
@@ -27,7 +34,7 @@ def overview_table(patients: list[dict]) -> pd.DataFrame:
             "Sessions": len(history),
             "Last session": nice_time(last.get("started_at")) if last else "—",
             "Last good form %": last.get("accuracy_pct"),
-            **{f"Reference: {EXERCISES[e]}": "yes" if load_reference_for(p["id"], e) else "no" for e in EXERCISES},
+            **{f"Reference: {EXERCISES[e]}": _ref_state(p["id"], e) for e in EXERCISES},
         })
     return pd.DataFrame(rows)
 
@@ -97,8 +104,11 @@ def render() -> None:
             config = rules_module.load_config(exercise)
             ref = load_reference_for(pid, exercise)
             exp = rules_module.experimental_rules(config)
-            st.markdown((chip("Personalised reference", "ok") if ref else chip("No reference: standard thresholds",
-                                                                               "warn"))
+            state = _ref_state(pid, exercise)
+            ref_chip = {"yes": chip("Personalised reference", "ok"),
+                        "out of date": chip("Reference out of date: re-record", "warn"),
+                        "no": chip("No reference: standard thresholds", "warn")}[state]
+            st.markdown(ref_chip
                         + (chip("Experimental (not scored): " + ", ".join(rule_label(r) for r in sorted(exp)), "off")
                            if exp else ""), unsafe_allow_html=True)
             if ref:

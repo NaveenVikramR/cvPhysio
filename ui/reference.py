@@ -41,6 +41,9 @@ def render() -> None:
     existing = load_reference_for(pid, exercise)
     if existing:
         _show_reference(existing, exercise)
+        if not rules_module.reference_is_current(existing):
+            st.warning("Recorded before the trunk-lean measurement changed: please record it again. "
+                       "Until then, sessions ignore it and use standard thresholds.")
         st.caption("Recording again replaces this reference.")
 
     recording = st.session_state.get("reference_recording", False)
@@ -117,7 +120,12 @@ def render() -> None:
             shown = draw_pose_overlay(frame, normalized, exercise, session.parallel.get("last"), {}, mirror=mirror)
             frame_slot.image(draw_overlay(shown, message, None), channels="BGR", width="stretch")
     finally:
-        session.stop()
+        cancelled = not st.session_state.get("reference_recording")
+        held = session.stop()  # rotation: a finished rep still held back for its possible other half
+        if held is not None and not cancelled and len(collected) < k:
+            collected.append({key: held[key] for key in ("angle_deg", "elbow_angle_deg", "trunk_lean_deg")})
+            if len(collected) >= k:
+                st.session_state.pop("reference_note", None)  # the clip didn't end short after all
         capture.release()
         st.session_state.reference_recording = False
 

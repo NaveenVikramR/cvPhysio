@@ -39,6 +39,12 @@ from src.statuses import RuleStatus
 CONFIG_DIR = Path("config/exercises")
 REFERENCE_DIR = Path("data/references")
 DEFAULT_REFERENCE_K = 3
+# Bumped whenever a feature a Reference stores is measured differently, so
+# older references can be recognised instead of silently mis-scoring.
+# 1 = no version field (trunk lean used MediaPipe depth); 2 = trunk lean in
+# the image plane (x/y only, commit f091e1e): correct reps read ~2-7 deg
+# instead of ~14-20, so a v1 trunk_max would make trunk_lean almost never fail.
+REFERENCE_FEATURE_VERSION = 2
 
 # Rule set per exercise. config["exercise"] selects the set; a config
 # with no "exercise" key is treated as shoulder_abduction (the original,
@@ -335,7 +341,14 @@ def build_reference(name: str, exercise: str, reps: list[dict], fps: float,
     return {
         "name": name, "exercise": exercise, "k_reps": len(reps),
         "created": datetime.now(timezone.utc).isoformat(), "medians": medians,
+        "feature_version": REFERENCE_FEATURE_VERSION,
     }
+
+
+def reference_is_current(reference: dict) -> bool:
+    """False for a reference measured with an older feature definition
+    (see REFERENCE_FEATURE_VERSION): it should be recorded again."""
+    return reference.get("feature_version", 1) >= REFERENCE_FEATURE_VERSION
 
 
 def save_reference(reference: dict, references_dir: Path = REFERENCE_DIR) -> Path:

@@ -90,6 +90,11 @@ def render(scorer: str) -> None:
     else:
         rules_config = rules_module.load_config(exercise)
         reference = load_reference_for(pid, exercise)
+        if reference is not None and not rules_module.reference_is_current(reference):
+            st.warning("This patient's reference was recorded before the trunk-lean measurement changed, so it "
+                       "isn't used. Record it again on the Record reference page; until then sessions use "
+                       "standard thresholds.")
+            reference = None
         if reference is not None:
             rules_config = dict(rules_config, mode="reference_relative")
             mode_chip = chip("Personalised to this patient's reference", "ok")
@@ -176,6 +181,62 @@ def render(scorer: str) -> None:
                               unsafe_allow_html=True)
         progress_slot.progress(min(1.0, reps / target))
 
+    def handle_rep(payload, show: bool = True) -> None:
+        """Score and log one completed rep. show=False when called from
+        the finally block (a rep Session.stop() was still holding back):
+        log and count it, but don't draw or speak, since the page may be
+        switching away."""
+        nonlocal reps, good, last_result, overlay_text, overlay_ok
+        reps += 1
+        side = Counter(payload["side"]).most_common(1)[0][0]
+        if rules_config is not None:
+            rep = {k: payload[k] for k in ("angle_deg", "elbow_angle_deg", "trunk_lean_deg", "valid_fraction")}
+            result = rules_module.score_rep(rep, rules_config, clock.rate(), reference=reference)
+            verdict = rules_module.reliable_verdict(result, rules_config)
+            last_result = result
+            good += verdict["status"] == RuleStatus.PASS.value
+            tracker.add_rep(RepRecord(exercise=exercise, side=side, angle_deg=max(rep["angle_deg"]),
+                                      status=verdict["status"], confidence=None,
+                                      failed_rules=";".join(verdict["failed_rules"])))
+            if show:
+                verdict_slot.markdown(verdict_html(reps, verdict, result, rules_config["cues"]),
+                                      unsafe_allow_html=True)
+            if verdict["status"] == RuleStatus.FAIL.value:
+                cues = cooldown.cues_to_speak(verdict["failed_rules"], rules_config["cues"])
+                if show:
+                    say(" ".join(cues) if cues else f"Rep {reps}.")
+                overlay_text, overlay_ok = f"Rep {reps}: adjust - {rule_label(verdict['failed_rules'][0])}", False
+            elif verdict["status"] == RuleStatus.PASS.value:
+                if show:
+                    say(f"Rep {reps}, good.")
+                overlay_text, overlay_ok = f"Rep {reps}: good form", True
+            else:
+                if result["cue"] and cooldown.should_fire(RuleStatus.INSUFFICIENT_DATA.value):
+                    cooldown.record(RuleStatus.INSUFFICIENT_DATA.value)
+                    if show:
+                        say(result["cue"])
+                overlay_text, overlay_ok = f"Rep {reps}: not scored", None
+        else:
+            agg = extract_rep_features(pd.DataFrame({"angle_deg": payload["angle_deg"]}))
+            result = classifier.predict(agg) if classifier else None
+            if result:
+                good += bool(result["is_correct"])
+                tracker.add_rep(RepRecord(exercise=exercise, side=side, angle_deg=agg["angle_max_deg"],
+                                          status=(RuleStatus.PASS if result["is_correct"] else RuleStatus.FAIL).value,
+                                          confidence=result["confidence"]))
+                note = "" if not correct_ranges or is_within_correct_range(agg, correct_ranges) else \
+                    " (outside the range seen in training)"
+                if show:
+                    verdict_slot.info(f"Rep {reps}: {message_for_result(result)}{note}")
+            else:
+                if show:
+                    verdict_slot.info(f"Rep {reps} counted. No trained model, so form is not scored.")
+            overlay_text, overlay_ok = f"Rep {reps}", None
+            if show:
+                say(f"Rep {reps}.")
+        if show:
+            draw_counter()
+
     draw_counter()
     say("Hold still in the start position, then begin.")
     try:
@@ -190,47 +251,7 @@ def render(scorer: str) -> None:
             landmarks = world if space == "world" else normalized  # what get_pose_landmarks() would return
             event, payload, visible, failed = session.process_frame(landmarks, smoother, t, required_roles)
             if event == "rep_complete":
-                reps += 1
-                side = Counter(payload["side"]).most_common(1)[0][0]
-                if rules_config is not None:
-                    rep = {k: payload[k] for k in ("angle_deg", "elbow_angle_deg", "trunk_lean_deg", "valid_fraction")}
-                    result = rules_module.score_rep(rep, rules_config, clock.rate(), reference=reference)
-                    verdict = rules_module.reliable_verdict(result, rules_config)
-                    last_result = result
-                    good += verdict["status"] == RuleStatus.PASS.value
-                    tracker.add_rep(RepRecord(exercise=exercise, side=side, angle_deg=max(rep["angle_deg"]),
-                                              status=verdict["status"], confidence=None,
-                                              failed_rules=";".join(verdict["failed_rules"])))
-                    verdict_slot.markdown(verdict_html(reps, verdict, result, rules_config["cues"]),
-                                          unsafe_allow_html=True)
-                    if verdict["status"] == RuleStatus.FAIL.value:
-                        cues = cooldown.cues_to_speak(verdict["failed_rules"], rules_config["cues"])
-                        say(" ".join(cues) if cues else f"Rep {reps}.")
-                        overlay_text, overlay_ok = f"Rep {reps}: adjust - {rule_label(verdict['failed_rules'][0])}", False
-                    elif verdict["status"] == RuleStatus.PASS.value:
-                        say(f"Rep {reps}, good.")
-                        overlay_text, overlay_ok = f"Rep {reps}: good form", True
-                    else:
-                        if result["cue"] and cooldown.should_fire(RuleStatus.INSUFFICIENT_DATA.value):
-                            cooldown.record(RuleStatus.INSUFFICIENT_DATA.value)
-                            say(result["cue"])
-                        overlay_text, overlay_ok = f"Rep {reps}: not scored", None
-                else:
-                    agg = extract_rep_features(pd.DataFrame({"angle_deg": payload["angle_deg"]}))
-                    result = classifier.predict(agg) if classifier else None
-                    if result:
-                        good += bool(result["is_correct"])
-                        tracker.add_rep(RepRecord(exercise=exercise, side=side, angle_deg=agg["angle_max_deg"],
-                                                  status=(RuleStatus.PASS if result["is_correct"] else RuleStatus.FAIL).value,
-                                                  confidence=result["confidence"]))
-                        note = "" if not correct_ranges or is_within_correct_range(agg, correct_ranges) else \
-                            " (outside the range seen in training)"
-                        verdict_slot.info(f"Rep {reps}: {message_for_result(result)}{note}")
-                    else:
-                        verdict_slot.info(f"Rep {reps} counted. No trained model, so form is not scored.")
-                    overlay_text, overlay_ok = f"Rep {reps}", None
-                    say(f"Rep {reps}.")
-                draw_counter()
+                handle_rep(payload)
             elif event == "rep_discarded":
                 tracker.add_discard(DiscardRecord(exercise=exercise, reason_code=payload["reason_code"],
                                                   message=payload["message"]))
@@ -255,7 +276,9 @@ def render(scorer: str) -> None:
         # Runs on Stop, on reaching the target, on a page switch (Streamlit
         # interrupts this run), and on errors. A rep still in progress is
         # dropped, never scored. The log is always written.
-        session.stop()
+        held = session.stop()  # rotation: a finished rep still held back to see if its other half followed
+        if held is not None:
+            handle_rep(held, show=False)
         capture.release()
         tracker.save()
         st.session_state.last_session_summary = tracker.summary()

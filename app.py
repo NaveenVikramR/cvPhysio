@@ -129,27 +129,9 @@ def run_headless(video_path: str, exercise: str, scorer: str, span: tuple[int, i
     print(f"Scoring {video_path} (exercise={exercise}, scorer={scorer}, fps={fps:.2f}, smoothing={'on' if smoother else 'off'}"
           f"{f', span={span}' if span else ''})")
 
-    while True:
-        ok, frame = cap.read()
-        if not ok:
-            break
-        t = frame_idx / fps
-        if span is not None and frame_idx == span[0]:
-            session.start()
-        landmarks = get_pose_landmarks(frame)
-        event, payload, _visible, _failed = session.process_frame(landmarks, smoother, t, required_roles)
-        if span is not None and frame_idx == span[1]:
-            session.stop()
-        frame_idx += 1
-
-        if session.detector is not None and session.detector.state == "CALIBRATING":
-            hint = session.detector.calibration_hint()
-            if hint and hint != last_hint_printed:
-                print(f"  (calibration stalled at t={t:.1f}s: {hint})")
-                last_hint_printed = hint
-        else:
-            last_hint_printed = None
-
+    def report(event, payload, t):
+        """Print one rep_complete / rep_discarded event (score it if a rep)."""
+        nonlocal rep_count
         if event == "rep_complete":
             rep_count += 1
             if scorer == "rules":
@@ -188,6 +170,35 @@ def run_headless(video_path: str, exercise: str, scorer: str, span: tuple[int, i
         elif event == "rep_discarded":
             print(f"  (rep discarded: {payload['reason_code']} -- {payload['message']})")
 
+    while True:
+        ok, frame = cap.read()
+        if not ok:
+            break
+        t = frame_idx / fps
+        if span is not None and frame_idx == span[0]:
+            session.start()
+        landmarks = get_pose_landmarks(frame)
+        event, payload, _visible, _failed = session.process_frame(landmarks, smoother, t, required_roles)
+        held = None
+        if span is not None and frame_idx == span[1]:
+            held = session.stop()  # rotation: a finished rep still held back for its possible other half
+        frame_idx += 1
+
+        if session.detector is not None and session.detector.state == "CALIBRATING":
+            hint = session.detector.calibration_hint()
+            if hint and hint != last_hint_printed:
+                print(f"  (calibration stalled at t={t:.1f}s: {hint})")
+                last_hint_printed = hint
+        else:
+            last_hint_printed = None
+
+        report(event, payload, t)
+        if held is not None:
+            report("rep_complete", held, t)
+
+    held = session.stop()  # end of the video: a rep still held back counts too (None if already stopped)
+    if held is not None:
+        report("rep_complete", held, frame_idx / fps)
     cap.release()
     if rep_count == 0:
         print("No completed reps detected in this clip.")

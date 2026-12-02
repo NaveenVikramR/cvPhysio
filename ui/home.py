@@ -8,6 +8,7 @@ import time
 import streamlit as st
 from streamlit.errors import StreamlitPageNotFoundError
 
+from src import rules as rules_module
 from src.feature_extraction import EXERCISES
 from src.pose_estimation import open_webcam
 from src.tracking import list_patients, load_history, load_patient, patient_id_from, save_patient
@@ -39,7 +40,10 @@ def _new_patient_form() -> None:
 def _exercise_status(pid: str, exercise: str) -> None:
     ref = load_reference_for(pid, exercise)
     history = [s for s in load_history(pid, exercise=exercise) if s.get("total_reps", 0) > 0]
-    chips = chip("Personalised reference", "ok") if ref else chip("No reference yet", "warn")
+    if ref and not rules_module.reference_is_current(ref):
+        chips = chip("Reference out of date: re-record", "warn")
+    else:
+        chips = chip("Personalised reference", "ok") if ref else chip("No reference yet", "warn")
     last = history[-1] if history else None
     if last:
         rate = last.get("accuracy_pct")

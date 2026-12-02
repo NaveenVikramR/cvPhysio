@@ -188,3 +188,16 @@ def test_guest_pages_offer_upload_only(workdir, page):
 
 def test_guest_progress_renders(workdir):
     run_page("progress", guest=True)
+
+
+def test_stale_reference_is_not_used(workdir):
+    """A reference saved before the trunk-angle change: warned about, standard thresholds used."""
+    import json
+    refs = workdir / "data" / "references"
+    refs.mkdir(parents=True)
+    (refs / "p01_shoulder_abduction.json").write_text(json.dumps({
+        "name": "p01_shoulder_abduction", "exercise": "shoulder_abduction", "k_reps": 3, "created": None,
+        "medians": {"peak_angle": 105.0, "elbow_min": 147.0, "trunk_max": 17.0, "tempo_s": 2.8}}))
+    at = run_page("session")
+    assert any("recorded before the trunk-lean measurement changed" in w.value for w in at.warning)
+    assert any("Standard thresholds" in m.value for m in at.markdown)
