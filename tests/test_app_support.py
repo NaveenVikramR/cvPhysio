@@ -99,3 +99,13 @@ def test_reference_feature_version():
     assert ref["feature_version"] == rules.REFERENCE_FEATURE_VERSION and rules.reference_is_current(ref)
     old = {k: v for k, v in ref.items() if k != "feature_version"}
     assert not rules.reference_is_current(old)
+
+
+def test_tempo_floor_matches_rehab24_derivation():
+    """The tempo floor is the REHAB24-6 calibration subjects' p95 tempo
+    deviation (independent people), not a guess; it must not drift from it,
+    and it must not exceed it (the REHAB24-6 derivation would change)."""
+    bench = json.loads(open("config/exercises/benchmarks/rehab24_abduction_reference.json").read())
+    derived = bench["tol_tempo_frac"]["derived_p95"]
+    floor = rules.TOLERANCE_FLOORS["tol_tempo_frac"]
+    assert floor <= derived and derived - floor < 0.01

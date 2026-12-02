@@ -96,12 +96,20 @@ def config_exercise(config: dict) -> str:
 # the frame-to-frame noise of a MediaPipe joint angle, so almost every
 # correct rep then fails that rule. Derivation scripts take
 # max(derived, floor). These are provisional engineering floors (on the
-# order of the angle noise seen live), not clinical values.
+# order of the angle noise seen live), not clinical values -- except the
+# tempo floor, see below.
 TOLERANCE_FLOORS = {
     "tol_peak_deg": 8.0,
     "tol_elbow_deg": 8.0,
     "tol_trunk_deg": 4.0,
-    "tol_tempo_frac": 0.20,
+    # Tempo: how much a person's rep duration varies within a session. Was an
+    # engineering 0.20; now 0.28 = the p95 tempo deviation measured on
+    # REHAB24-6's calibration subjects (independent people; 0.281 in
+    # config/exercises/benchmarks/rehab24_abduction_reference.json), which is
+    # also the live app's tol_tempo_frac. A very even calibration clip gave a
+    # raw p95 of 0.14 (own clips, second sitting), and the 0.20 floor then
+    # failed 4/10 correct reps that were only 15-23% quicker than the reference.
+    "tol_tempo_frac": 0.28,
     "tol_range_deg": 10.0,
     "tol_elbow_dev_deg": 8.0,
 }
