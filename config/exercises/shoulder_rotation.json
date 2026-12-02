@@ -63,6 +63,11 @@
     "tempo": "Move at a steadier, more controlled pace.",
     "insufficient_data": "Keep your whole arm in view."
   },
+  "merge_half_reps": {
+    "value": true,
+    "status": "provisional",
+    "comment": "src.pipeline.HalfRepMerger: merge a detected rep with the next one when it is on the opposite side of the rest angle and starts within HALF_REP_MERGE_GAP_FRAMES (8) frames -- a rotation rep swings both ways through the rest band, so the rep detector otherwise counts its two halves separately. Own clips, subject demo: rot_reference_correct_01 5 -> 3 reps (expected 3), rot_eval_correct_01 15 -> 8 (expected 10); every fault clip unchanged. Not a pipeline-wide change: abduction does not set this key."
+  },
   "experimental_rules": {
     "value": [
       "rotation_range",

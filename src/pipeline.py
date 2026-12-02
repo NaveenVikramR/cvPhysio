@@ -19,6 +19,7 @@ import statistics
 from collections import Counter, deque
 from pathlib import Path
 
+from src import rules as rules_module
 from src import smoothing as smoothing_module
 from src.classifier import FEATURE_COLUMNS, CorrectnessClassifier
 from src.feature_extraction import (
@@ -63,6 +64,13 @@ CALIBRATION_STALL_FRAMES = 150  # ~a few seconds at a plausible live fps
 # REST_BAND_DEG. A wider tolerance is what makes "was it already heading
 # back into rest" an actually answerable question from rep_buffer alone.
 RESCUE_REST_BAND_DEG = 2 * REST_BAND_DEG
+# HalfRepMerger (below): a completed rep on the opposite side of the
+# baseline from the one before it is merged with it if it started within
+# this many RESTING frames of that one ending. Own clips, rotation
+# (rot_eval_correct_01 / rot_reference_correct_01): the two halves of one
+# rep are 0-5 frames apart (the arm only touches the rest band on its way
+# through); separate reps 17+ frames apart. 8 frames ~ 0.27 s at 30 fps.
+HALF_REP_MERGE_GAP_FRAMES = 8
 
 
 class RepDetector:
@@ -324,6 +332,97 @@ def load_classifier_for_live_use(
     return classifier, metadata.get("correct_feature_ranges")
 
 
+def rep_side(angle_deg: list[float], baseline: float) -> str:
+    """"+" if the rep's biggest excursion from baseline is above it,
+    "-" if below (ties count as "+")."""
+    return "+" if max(angle_deg) - baseline >= baseline - min(angle_deg) else "-"
+
+
+def merge_rep_payloads(first: dict, second: dict) -> dict:
+    """One rep_complete payload from two consecutive ones: every per-frame
+    list concatenated in order (the few rest-band frames between them are
+    in neither, so tempo from len(angle_deg) leaves out that pause), and
+    valid_fraction recombined over both spans' total frames."""
+    merged = {}
+    for key, value in first.items():
+        if isinstance(value, list):
+            merged[key] = value + second[key]
+    if "valid_fraction" in first:
+        n1, n2 = len(first["angle_deg"]), len(second["angle_deg"])
+        v1, v2 = first["valid_fraction"], second["valid_fraction"]
+        total = (n1 / v1 if v1 else 0.0) + (n2 / v2 if v2 else 0.0)
+        merged["valid_fraction"] = (n1 + n2) / total if total else 0.0
+    merged["merged_halves"] = first.get("merged_halves", 1) + second.get("merged_halves", 1)
+    return merged
+
+
+class HalfRepMerger:
+    """Rotation reps swing to BOTH sides of the rest angle (external, then
+    internal rotation, or the reverse) and only brush the rest band on the
+    way through, so RepDetector's out-and-back model reports each half as
+    its own rep (docs/open_questions.md item 6). This sits after
+    process_frame() and merges a rep with the next one when the next is on
+    the opposite side of the baseline and started within gap_frames
+    RESTING frames of it ending. Opt-in per exercise (config
+    "merge_half_reps"); RepDetector itself is unchanged.
+
+    A completed rep is held back until it is decided: merged with the next
+    rep, emitted on its own when the next rep is on the same side or starts
+    too late, or emitted once gap_frames RESTING frames pass with no new
+    movement. So a lone rep is reported gap_frames frames late, and a held
+    rep is handed back by Session.stop(). rep_discarded events pass
+    through unchanged and do not end the wait.
+    """
+
+    def __init__(self, gap_frames: int | None = None):
+        self.gap_frames = HALF_REP_MERGE_GAP_FRAMES if gap_frames is None else gap_frames
+        self._clear()
+
+    def _clear(self) -> None:
+        self.held: dict | None = None
+        self.held_side: str | None = None
+        self.rest_frames = 0          # RESTING frames since the held rep ended
+        self.gap_at_move: int | None = None  # rest_frames when the next movement began
+
+    def _hold(self, payload: dict, side: str) -> None:
+        self._clear()
+        self.held, self.held_side = payload, side
+
+    def update(self, detector_state: str, event: str, payload: dict | None,
+               baseline: float | None) -> tuple[str, dict | None]:
+        """Feed one frame's (event, payload) from process_frame() plus the
+        detector's state after it and its baseline BEFORE it; returns the
+        (event, payload) to report instead."""
+        if event == "rep_complete":
+            side = rep_side(payload["angle_deg"], baseline)
+            if self.held is None:
+                self._hold(payload, side)
+                return "none", None
+            if (side != self.held_side and self.gap_at_move is not None
+                    and self.gap_at_move <= self.gap_frames):
+                merged = merge_rep_payloads(self.held, payload)
+                self._clear()
+                return "rep_complete", merged
+            previous = self.held
+            self._hold(payload, side)
+            return "rep_complete", previous
+
+        if self.held is None:
+            return event, payload
+        if detector_state == "MOVING":
+            if self.gap_at_move is None:
+                self.gap_at_move = self.rest_frames
+            return event, payload
+        # RESTING (again, e.g. after a discarded blip): keep waiting
+        self.gap_at_move = None
+        self.rest_frames += 1
+        if self.rest_frames > self.gap_frames and event == "none":
+            previous = self.held
+            self._clear()
+            return "rep_complete", previous
+        return event, payload
+
+
 # ===========================================================================
 # Start/Stop session lifecycle
 # ===========================================================================
@@ -355,8 +454,14 @@ class Session:
     START END" are the same mechanism, not two independent ones.
     """
 
-    def __init__(self, exercise: str):
+    def __init__(self, exercise: str, merge_half_reps: bool | None = None):
+        """merge_half_reps None: read the exercise config's
+        "merge_half_reps" value (False if the key is absent)."""
         self.exercise = exercise
+        if merge_half_reps is None:
+            merge_half_reps = bool(rules_module.load_config(exercise).get("merge_half_reps", {}).get("value", False))
+        self.merge_half_reps = merge_half_reps
+        self.merger: HalfRepMerger | None = None
         self.detector: RepDetector | None = None
         self.parallel: dict | None = None
         self._stopped = False
@@ -376,10 +481,21 @@ class Session:
             return
         self.detector = RepDetector()
         self.parallel = {"elbow": [], "trunk": [], "total_frames": 0}
+        self.merger = HalfRepMerger() if self.merge_half_reps else None
 
-    def stop(self) -> None:
-        """CALIBRATING/ACTIVE -> STOPPED. One-way, idempotent."""
+    def stop(self) -> dict | None:
+        """CALIBRATING/ACTIVE -> STOPPED. One-way, idempotent.
+
+        Returns the rep_complete payload HalfRepMerger was still holding
+        back (a finished rep whose possible second half never came), or
+        None. Callers should score it like any other rep_complete; it is
+        returned only by the first stop()."""
+        held = None
+        if not self._stopped and self.merger is not None and self.merger.held is not None:
+            held = self.merger.held
+            self.merger._clear()
         self._stopped = True
+        return held
 
     def process_frame(self, landmarks, smoother=None, t: float | None = None,
                        required_roles: set[str] | None = None):
@@ -391,4 +507,9 @@ class Session:
         """
         if self.session_state in (SessionState.IDLE, SessionState.STOPPED):
             return "idle", None, False, []
-        return process_frame(self.detector, self.parallel, landmarks, self.exercise, smoother, t, required_roles)
+        baseline = self.detector.baseline
+        event, payload, visible, failed = process_frame(
+            self.detector, self.parallel, landmarks, self.exercise, smoother, t, required_roles)
+        if self.merger is not None:
+            event, payload = self.merger.update(self.detector.state, event, payload, baseline)
+        return event, payload, visible, failed
