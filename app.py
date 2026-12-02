@@ -9,6 +9,7 @@ features(), not a single frame's angle_deg.
 """
 
 import argparse
+import os
 import subprocess
 import sys
 import time
@@ -44,6 +45,11 @@ CLASSIFIER_WARNING = (
 def parse_args():
     parser = argparse.ArgumentParser(description="cvPhysio rehab coach")
     parser.add_argument("--scorer", choices=["rules", "classifier"], default="rules")
+    parser.add_argument("--guest", action="store_true",
+                         help="Guest mode, for sharing the app with remote visitors (also CVPHYSIO_GUEST=1): only "
+                              "Live session, Record reference and Progress, uploaded videos only (no webcam, no "
+                              "host recordings), each visitor under a throwaway guest-<id> profile. No patient "
+                              "list, therapist dashboard or recording tools.")
     parser.add_argument("--video", type=str, default=None,
                          help="Path to a video file to score headlessly instead of launching the Streamlit webcam UI.")
     parser.add_argument("--exercise", choices=list(EXERCISES), default="shoulder_abduction")
@@ -505,6 +511,8 @@ if __name__ == "__main__":
     st.set_page_config(page_title="cvPhysio", page_icon=":material/accessibility_new:", layout="wide")
     inject_css()
     st.session_state.scorer = ARGS.scorer
+    guest = ARGS.guest or os.environ.get("CVPHYSIO_GUEST") == "1"
+    st.session_state.guest = guest
     sidebar_context()
 
     def dev_tools_page() -> None:
@@ -525,6 +533,12 @@ if __name__ == "__main__":
         "Developer": [st.Page(dev_tools_page, title="Record evaluation clips", icon=":material/videocam:",
                               url_path="dev-tools")],
     }
+    if guest:  # remote visitors: their own throwaway profile only, nothing else on the host
+        pages = {"Try cvPhysio": [
+            st.Page("ui/session.py", title="Live session", icon=":material/play_circle:", default=True),
+            st.Page("ui/reference.py", title="Record reference", icon=":material/fiber_manual_record:"),
+            st.Page("ui/progress.py", title="My progress", icon=":material/trending_up:"),
+        ]}
     page = st.navigation(pages)
     if page.url_path != "dev-tools":
         release_clip_recorder()  # free the camera the recording tool may still hold

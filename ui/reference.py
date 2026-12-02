@@ -44,8 +44,9 @@ def render() -> None:
         st.caption("Recording again replaces this reference.")
 
     recording = st.session_state.get("reference_recording", False)
-    source = source_picker("reference_source", disabled=recording)
-    mirror = st.toggle("Mirror view", value=source is None or source.kind == WEBCAM, key="reference_mirror",
+    source = source_picker("reference_source", disabled=recording, guest=st.session_state.get("guest", False))
+    mirror = st.toggle("Mirror view", value=not st.session_state.get("guest", False) and (source is None or source.kind == WEBCAM),
+                       key="reference_mirror",
                        help="Flip the picture like a mirror. Display only; the reference is unaffected.")
     c1, c2, c3 = st.columns([1.2, 1.4, 1.2])
     k = int(c1.number_input("Reps to capture", min_value=2, max_value=10, value=rules_module.DEFAULT_REFERENCE_K,

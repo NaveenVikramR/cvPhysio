@@ -128,3 +128,63 @@ def test_open_source_never_returns_non_positive_webcam_fps(monkeypatch):
     monkeypatch.setattr(sources.pose_estimation, "open_webcam", lambda: FakeCap())
     _cap, fps, live = sources.open_source(sources.SourceSpec(sources.WEBCAM))
     assert live and fps == 30.0
+
+
+class _FakeUpload:
+    def __init__(self, name, data, file_id):
+        self.name, self._data, self.size, self.file_id = name, data, len(data), file_id
+
+    def getbuffer(self):
+        return memoryview(self._data)
+
+
+def test_uploads_never_overwrite_and_keep_original_name(tmp_path, monkeypatch):
+    from ui import sources
+    monkeypatch.setattr(sources.st, "session_state", {})
+    a = _FakeUpload("abd-lean.mov", b"first", "id-a")
+    b = _FakeUpload("abd-lean.mov", b"second!", "id-b")  # another visitor, same file name
+    pa, na = sources.store_upload(a, tmp_path)
+    pb, nb = sources.store_upload(b, tmp_path)
+    assert pa != pb and pa.read_bytes() == b"first" and pb.read_bytes() == b"second!"
+    assert na == nb == "abd-lean.mov"
+    assert sources.store_upload(a, tmp_path)[0] == pa  # a rerun reuses the stored copy
+    spec = sources.SourceSpec(sources.CLIP, pb, nb)
+    assert spec.label == "replay:abd-lean.mov" and spec.display_name == "abd-lean.mov"
+    assert sources.safe_name("../../x y?.mov") == "x_y_.mov"
+
+
+def test_recorded_clips_include_phone_formats(tmp_path):
+    from ui.sources import recorded_clips
+    d = tmp_path / "rec" / "friend1"
+    d.mkdir(parents=True)
+    for n in ("a.mp4", "b.MOV", "c.m4v", "notes.txt"):
+        (d / n).write_bytes(b"x")
+    assert [p.name for p in recorded_clips(tmp_path / "rec")] == ["a.mp4", "b.MOV", "c.m4v"]
+
+
+def _widgets(at) -> list[str]:
+    """'Type:label' for every labelled widget AppTest rendered."""
+    out = []
+
+    def walk(node):
+        label = getattr(node, "label", "")
+        if label:
+            out.append(f"{type(node).__name__}:{label}")
+        children = getattr(node, "children", None)
+        for child in (children.values() if isinstance(children, dict) else children or []):
+            walk(child)
+    walk(at._tree)
+    return out
+
+
+@pytest.mark.parametrize("page", ["session", "reference"])
+def test_guest_pages_offer_upload_only(workdir, page):
+    widgets = _widgets(run_page(page, guest=True))
+    assert any(w.startswith("FileUploader:Upload a video") for w in widgets)
+    assert not any(w.startswith("ButtonGroup:Input") for w in widgets)  # no webcam / host recordings
+    normal = _widgets(run_page(page))
+    assert any(w.startswith("ButtonGroup:Input") for w in normal)
+
+
+def test_guest_progress_renders(workdir):
+    run_page("progress", guest=True)

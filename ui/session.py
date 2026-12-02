@@ -101,13 +101,17 @@ def render(scorer: str) -> None:
     st.markdown(chips, unsafe_allow_html=True)
 
     running = st.session_state.get("session_running", False)
-    source = source_picker("session_source", disabled=running)
+    guest = st.session_state.get("guest", False)
+    source = source_picker("session_source", disabled=running, guest=guest)
+    if guest:
+        st.caption("Spoken feedback plays on the host computer, not on your device, so it's off here; "
+                   "the verdict cards show the same feedback.")
     c1, c2, c3, c4 = st.columns([1.2, 1.2, 1.4, 1.2])
     target = c1.number_input("Target reps", min_value=1, max_value=50, value=10, disabled=running)
-    c2.toggle("Voice feedback", value=True, key="voice_on")
+    c2.toggle("Voice feedback", value=not guest, key="voice_on", disabled=guest)
     o1, o2, _ = st.columns([1.2, 1.2, 2.6])
     show_skeleton = o1.toggle("Show skeleton and angles", value=True, key="show_skeleton")
-    mirror = o2.toggle("Mirror view", value=source is None or source.kind == WEBCAM, key="mirror_view",
+    mirror = o2.toggle("Mirror view", value=not guest and (source is None or source.kind == WEBCAM), key="mirror_view",
                        help="Flip the picture like a mirror. Display only; scoring is unaffected.")
     if c3.button("Start session", type="primary", disabled=running or source is None, icon=":material/play_arrow:"):
         st.session_state.session_running = True
@@ -142,7 +146,7 @@ def render(scorer: str) -> None:
         st.error(f"Could not open the {'camera' if source.kind == WEBCAM else 'clip'}: {exc}")
         st.stop()
     if not live:
-        status_slot.markdown(chip(f"Replaying {source.path.name}", "info"), unsafe_allow_html=True)
+        status_slot.markdown(chip(f"Replaying {source.display_name}", "info"), unsafe_allow_html=True)
 
     camera_info = {"width": int(capture.get(cv2.CAP_PROP_FRAME_WIDTH)),
                    "height": int(capture.get(cv2.CAP_PROP_FRAME_HEIGHT)), "fps": round(fps, 2)}
@@ -233,7 +237,7 @@ def render(scorer: str) -> None:
 
             status = _status_chip(session, landmarks, visible)
             if not live:
-                status = chip(f"Replaying {source.path.name}", "info") + status
+                status = chip(f"Replaying {source.display_name}", "info") + status
             if status != last_status:
                 status_slot.markdown(status, unsafe_allow_html=True)
                 last_status = status

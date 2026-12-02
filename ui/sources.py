@@ -12,8 +12,10 @@ processed. Every frame is used; none is skipped.
 
 from __future__ import annotations
 
+import re
 import tempfile
 import time
+import uuid
 from collections import deque
 from dataclasses import dataclass
 from pathlib import Path
@@ -26,27 +28,68 @@ from src import pose_estimation
 RECORDINGS_DIR = Path("data/recordings")
 UPLOAD_DIR = Path(tempfile.gettempdir()) / "cvphysio_uploads"
 WEBCAM, CLIP = "Webcam", "Recorded clip"
+VIDEO_TYPES = ["mp4", "mov", "m4v"]  # phones (iPhone: .mov) included; OpenCV/FFmpeg reads all three
 
 
 @dataclass(frozen=True)
 class SourceSpec:
     kind: str                 # WEBCAM or CLIP
-    path: Path | None = None  # the clip, for CLIP
+    path: Path | None = None  # the clip, for CLIP (an upload: its unique stored copy)
+    name: str | None = None   # the clip's original file name, when it differs from path's
+
+    @property
+    def display_name(self) -> str:
+        return self.name or (self.path.name if self.path else "")
 
     @property
     def label(self) -> str:
-        """What the session log records as its input: "webcam" or "replay:<file>"."""
-        return "webcam" if self.kind == WEBCAM else f"replay:{self.path.name}"
+        """What the session log records as its input: "webcam" or
+        "replay:<original file name>" (labels are read from that name)."""
+        return "webcam" if self.kind == WEBCAM else f"replay:{self.display_name}"
 
 
 def recorded_clips(recordings_dir: Path = RECORDINGS_DIR) -> list[Path]:
-    """Every .mp4 under data/recordings/<subject>/, sorted by subject then name."""
-    return sorted(recordings_dir.glob("*/*.mp4")) if recordings_dir.exists() else []
+    """Every video under data/recordings/<subject>/, sorted by subject then name."""
+    if not recordings_dir.exists():
+        return []
+    return sorted(p for p in recordings_dir.glob("*/*") if p.suffix.lower().lstrip(".") in VIDEO_TYPES)
 
 
-def source_picker(key: str, disabled: bool) -> SourceSpec | None:
+def safe_name(name: str) -> str:
+    """The upload's own file name, stripped of any path and odd characters."""
+    stem = re.sub(r"[^A-Za-z0-9._-]+", "_", Path(name).name).strip("._") or "clip"
+    return stem[-80:]
+
+
+def store_upload(upload, upload_dir: Path = UPLOAD_DIR) -> tuple[Path, str]:
+    """Save an uploaded file under a unique name (two visitors uploading
+    the same file name never overwrite each other) and return (stored
+    path, original name). Remembered per browser session, so Streamlit's
+    reruns don't write it again."""
+    stored = st.session_state.setdefault("_stored_uploads", {})
+    key = getattr(upload, "file_id", None) or f"{upload.name}:{upload.size}"
+    if key in stored and Path(stored[key]).exists():
+        return Path(stored[key]), safe_name(upload.name)
+    upload_dir.mkdir(parents=True, exist_ok=True)
+    path = upload_dir / f"{uuid.uuid4().hex[:12]}_{safe_name(upload.name)}"
+    path.write_bytes(upload.getbuffer())
+    stored[key] = str(path)
+    return path, safe_name(upload.name)
+
+
+def source_picker(key: str, disabled: bool, guest: bool = False) -> SourceSpec | None:
     """Webcam / recorded-clip selector. Returns None when "Recorded clip"
-    is chosen but no clip is picked yet."""
+    is chosen but no clip is picked yet. In guest mode (a remote visitor)
+    only an upload is offered: the webcam would be the host's, and the
+    host's recordings are private."""
+    if guest:
+        upload = st.file_uploader("Upload a video of your exercise (.mp4, .mov, .m4v)", type=VIDEO_TYPES,
+                                  key=f"{key}_upload", disabled=disabled,
+                                  help="Film yourself from the front, whole upper body and both arms in view.")
+        if upload is None:
+            return None
+        path, name = store_upload(upload)
+        return SourceSpec(CLIP, path, name)
     kind = st.segmented_control("Input", [WEBCAM, CLIP], default=WEBCAM, key=f"{key}_kind", disabled=disabled)
     if kind != CLIP:
         return SourceSpec(WEBCAM)
@@ -55,13 +98,10 @@ def source_picker(key: str, disabled: bool) -> SourceSpec | None:
     chosen = c1.selectbox("Recording", clips, index=None, key=f"{key}_clip", disabled=disabled,
                           placeholder="Choose a recorded clip" if clips else "No clips under data/recordings/",
                           format_func=lambda p: f"{p.parent.name} / {p.name}")
-    upload = c2.file_uploader("…or upload an .mp4", type=["mp4"], key=f"{key}_upload", disabled=disabled)
+    upload = c2.file_uploader("…or upload a video", type=VIDEO_TYPES, key=f"{key}_upload", disabled=disabled)
     if upload is not None:
-        UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
-        path = UPLOAD_DIR / Path(upload.name).name
-        if not path.exists() or path.stat().st_size != upload.size:
-            path.write_bytes(upload.getbuffer())
-        return SourceSpec(CLIP, path)
+        path, name = store_upload(upload)
+        return SourceSpec(CLIP, path, name)
     return SourceSpec(CLIP, chosen) if chosen is not None else None
 
 

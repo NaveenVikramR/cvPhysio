@@ -101,6 +101,27 @@ Headless, against a recorded video file (no webcam needed):
 python app.py --video path/to/clip.mp4 --scorer rules --exercise shoulder_abduction
 ```
 
+## Sharing with remote testers (guest mode)
+
+Guest mode lets people try the app from their own device by uploading a
+video of themselves. Start it with:
+```
+run.bat --guest
+```
+(or set `CVPHYSIO_GUEST=1`). Each visitor gets a throwaway `guest-<id>`
+profile and sees only Live session, Record reference and their own
+Progress. There's no webcam (it would be yours), no access to your
+recordings, patient list, therapist dashboard or recording tools. Videos
+can be .mp4, .mov (iPhone) or .m4v. Each upload is stored under a unique
+name, and the session log keeps the original file name as
+`replay:<name>`. Sessions are still logged on your laptop. Spoken
+feedback plays on the laptop, so it is off for guests.
+
+To reach it from outside your network, run a tunnel yourself, e.g.
+`cloudflared tunnel --url http://localhost:8501`, and share the link it
+prints. Anyone with that link can use the app and upload files to your
+laptop while it runs, so stop the tunnel when testing is over.
+
 ## Camera permissions
 
 The Streamlit UI opens your webcam (`cv2.VideoCapture`) the first time

@@ -6,6 +6,7 @@ modules 1-5 produce)."""
 from __future__ import annotations
 
 import html
+import uuid
 from datetime import datetime
 from pathlib import Path
 
@@ -84,7 +85,24 @@ def card(title: str, body_html: str) -> None:
 # sidebar (or on Home) and kept in st.session_state.
 # ---------------------------------------------------------------------------
 
+def is_guest() -> bool:
+    return bool(st.session_state.get("guest"))
+
+
 def sidebar_context() -> None:
+    if is_guest():
+        # A remote visitor never sees the host's patients: one throwaway id
+        # per browser session (still logged on the host under it).
+        if "guest_id" not in st.session_state:
+            st.session_state.guest_id = f"guest-{uuid.uuid4().hex[:8]}"
+        st.session_state.patient_id = st.session_state.guest_id
+        with st.sidebar:
+            st.markdown("### cvPhysio")
+            st.caption("AI rehabilitation coach · guest mode")
+            st.info(f"You're trying cvPhysio as **{st.session_state.guest_id}**. Upload a video of yourself; "
+                    "nothing from other users is shown.")
+            st.selectbox("Exercise", list(EXERCISES), key="exercise", format_func=lambda e: EXERCISES[e])
+        return
     patients = list_patients()
     ids = [p["id"] for p in patients]
     names = {p["id"]: p.get("name") or p["id"] for p in patients}
