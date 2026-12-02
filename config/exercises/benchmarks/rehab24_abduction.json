@@ -19,7 +19,7 @@
     "cam17"
   ],
   "date": "2026-12-02",
-  "commit": "f1a1203e61cc3a7629804ba6371a0d3822420cec",
+  "commit": "f091e1e92cbf8e136bda51f87adbcbb22af31817",
   "percentiles": {
     "peak_angle": {
       "p5": 114.94314660124977,
@@ -32,9 +32,9 @@
       "p95": 145.75058121511134
     },
     "trunk_max": {
-      "p5": 16.049555822046145,
-      "median": 17.158773192063343,
-      "p95": 20.734264239744807
+      "p5": 1.9222528136081884,
+      "median": 3.190066376468929,
+      "p95": 4.123333844235489
     },
     "tempo_s": {
       "p5": 5.37,
@@ -58,7 +58,7 @@
     "comment": "p5 of elbow_min (lower bound only)"
   },
   "max_trunk_lean_deg": {
-    "value": 20.7,
+    "value": 4.1,
     "status": "derived",
     "comment": "p95 of trunk_max (upper bound only)"
   },

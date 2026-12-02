@@ -47,7 +47,7 @@
   "tol_trunk_deg": {
     "value": 4.0,
     "status": "derived_floored",
-    "comment": "reference_relative mode only: allowed extra trunk lean above the reference (raw p95 3.9, floored). Derived on REHAB24-6 (calibration subjects 1 and 2, front view; config/exercises/benchmarks/rehab24_abduction_reference.json, commit 37f4b74), where reference-relative scoring reached 82.5% balanced accuracy on unseen subjects. Used only when the session has a patient reference."
+    "comment": "reference_relative mode only: allowed extra trunk lean above the reference (raw p95 3.9 with the old depth-dependent trunk angle; 1.7 after the trunk angle became x/y-only, commit f091e1e; floored to 4.0 either way). Derived on REHAB24-6 (calibration subjects 1 and 2, front view; config/exercises/benchmarks/rehab24_abduction_reference.json, commit 37f4b74), where reference-relative scoring reached 82.5% balanced accuracy on unseen subjects. Used only when the session has a patient reference."
   },
   "tol_tempo_frac": {
     "value": 0.281,

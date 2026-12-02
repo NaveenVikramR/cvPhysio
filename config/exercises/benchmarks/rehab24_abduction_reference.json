@@ -11,12 +11,12 @@
     2
   ],
   "date": "2026-12-02",
-  "commit": "f1a1203e61cc3a7629804ba6371a0d3822420cec",
+  "commit": "f091e1e92cbf8e136bda51f87adbcbb22af31817",
   "per_subject_reference_medians": {
     "1": {
       "peak_angle": 159.89683634592893,
       "elbow_min": 142.19351626450867,
-      "trunk_max": 17.01386633391471,
+      "trunk_max": 3.7585108256388517,
       "tempo_s": 8.1,
       "angle_range": 144.61870365901055,
       "elbow_dev_max": 66.05983804406512
@@ -24,7 +24,7 @@
     "2": {
       "peak_angle": 115.25786091212372,
       "elbow_min": 143.4994608246982,
-      "trunk_max": 16.99088503295866,
+      "trunk_max": 1.9535675920953621,
       "tempo_s": 6.333333333333333,
       "angle_range": 95.35005299945325,
       "elbow_dev_max": 64.53331953274915
@@ -47,9 +47,9 @@
   "tol_trunk_deg": {
     "value": 4.0,
     "status": "derived_floored",
-    "derived_p95": 3.9,
+    "derived_p95": 1.7,
     "floor": 4.0,
-    "comment": "p95 of max(0, measured - ref_median); raised to the floor 4.0 (src.rules.TOLERANCE_FLOORS) because the derived p95 3.9 is below MediaPipe angle noise"
+    "comment": "p95 of max(0, measured - ref_median); raised to the floor 4.0 (src.rules.TOLERANCE_FLOORS) because the derived p95 1.7 is below MediaPipe angle noise"
   },
   "tol_tempo_frac": {
     "value": 0.281,
@@ -74,7 +74,7 @@
     "comment": "p5 of elbow_min (lower bound only)"
   },
   "max_trunk_lean_deg": {
-    "value": 20.7,
+    "value": 4.1,
     "status": "derived",
     "comment": "p95 of trunk_max (upper bound only)"
   },
