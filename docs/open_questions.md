@@ -122,6 +122,34 @@ than necessarily changed.
     right_visibility else RIGHT` — not wrong, just never stated as
     intentional anywhere outside the code itself.
 
+11. **Abduction `trunk_lean` and `elbow_straight` on webcam video
+    (2026-12-02).** Per-rep features on own clips (subject demo) showed
+    `trunk_lean` did not measure lean: with MediaPipe depth included,
+    correct reps read 14-17 deg and trunk-lean reps 16-20 deg, with the
+    low-arm/elbow clips at 10-12 deg (a per-clip offset). Reference-
+    relative mode caught 0/5 trunk faults with it (peak_angle flagged
+    those reps instead).
+    - **Fixed (f091e1e):** `compute_trunk_lean_deg()` is now x/y only.
+      Own clips: correct/other reps 3.9-6.9 deg vs trunk-lean reps
+      11.1-19.2. Checked on REHAB24-6 first (configs re-derived from
+      calibration subjects 1-2, held-out subjects 3,4,5,7,8,9 scored):
+      reference_relative balanced accuracy 82.5% -> 82.5%, absolute
+      benchmark config 56.2% -> 57.8% (9f640d2, clean). Own clips at
+      9f640d2: reference_relative trunk_lean 0/5 -> 5/5 trunk faults,
+      false-fail 0/10 (unchanged); demo (absolute) false-fail 7/10 ->
+      0/10, but trunk_lean there now catches 3/5 trunk faults (was 5/5)
+      because `max_trunk_lean_deg` = 15 is a placeholder set for the old
+      angle. REHAB24-6's correct reps put p95 at 4.1 deg (benchmark
+      config) and own correct reps reach 6.9 deg, so a new absolute value
+      needs more than one subject; left at 15. Rotation's trunk_lean is
+      still 0/5 in reference_relative mode and stays experimental.
+    - **Not fixed:** `elbow_straight` caught 3/5 own elbow faults in
+      reference_relative mode; the 3D elbow minimum overlaps (faults
+      130-144 deg, correct 140-147). A depth-free (x/y) elbow angle
+      separated own clips but dropped REHAB24-6 reference_relative
+      balanced accuracy 82.5% -> 64.1% (detection 29/31 -> 22/31), so it
+      was rejected: a single-subject result that does not transfer.
+
 ## Resolved
 
 Original numbering, with the commit that addressed each.
