@@ -373,7 +373,7 @@ def main(argv=None) -> None:
     today = date.today().isoformat()
     man_hash = manifest_hash(args.manifest)
     print(f"Provenance: commit={commit}  dirty={dirty}  landmark_space={landmark_space}  "
-          f"manifest_hash={man_hash}  date={today}  exercise={exercise}  subject={args.subject}")
+          f"pose_model={pose_estimation.MODEL_VARIANT}  manifest_hash={man_hash}  date={today}  exercise={exercise}  subject={args.subject}")
 
     all_rows = read_manifest(args.manifest)
     if not all_rows:
@@ -492,7 +492,8 @@ def main(argv=None) -> None:
     lines = [
         f"# Own-clips evaluation: {exercise}\n",
         f"_commit: `{commit}` (working tree {'dirty' if dirty else 'clean'})_\n",
-        f"_landmark_space: `{landmark_space}`  subject: `{args.subject or 'all'}`_\n",
+        f"_landmark_space: `{landmark_space}`  pose_model: `{pose_estimation.MODEL_VARIANT}`  "
+        f"subject: `{args.subject or 'all'}`_\n",
         f"_configs: demo=`{demo_config_path}`  reference_relative=derived in this run_\n",
         f"_manifest_hash: `{man_hash}`  date: {today}_\n",
         f"\nDerived tolerances (n={tolerances['n']} calibration reps): {tol_summary}\n",

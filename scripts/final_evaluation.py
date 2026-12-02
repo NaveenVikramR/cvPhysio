@@ -132,11 +132,25 @@ def demote(section: str, by: int = 1) -> str:
     return re.sub(r"^(#+) ", lambda m: "#" * (len(m.group(1)) + by) + " ", section, flags=re.M)
 
 
+def pose_model() -> str:
+    """The Pose Landmarker variant every step of this run uses, resolved as
+    src.pose_estimation.model_variant() does (without loading MediaPipe)."""
+    import json
+    import os
+    try:
+        configured = json.loads((ROOT / "config" / "pose.json").read_text()).get("model", "lite")
+    except (OSError, ValueError):
+        configured = "lite"
+    return os.environ.get("CVPHYSIO_POSE_MODEL") or configured
+
+
 def build_summary(commit: str, dirty: bool, steps: list[dict], own_runs: list[tuple[str, str]],
                   rehab24_ran: bool) -> str:
     out = ["# Final evaluation summary", "",
            f"_commit: `{commit}` ({'working tree dirty' if dirty else 'working tree clean'})_", "",
-           f"_date: {date.today().isoformat()}  produced by scripts/final_evaluation.py_", ""]
+           f"_date: {date.today().isoformat()}  produced by scripts/final_evaluation.py_", "",
+           f"_pose model: `{pose_model()}` (MediaPipe Pose Landmarker; CVPHYSIO_POSE_MODEL or "
+           "config/pose.json)_", ""]
     if dirty:
         out += ["**NOT FOR THE REPORT: produced on a dirty working tree.**", ""]
     out += ["Every section below is copied verbatim from the named script's own report, and only if "

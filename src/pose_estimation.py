@@ -32,6 +32,7 @@ landmarks don't have that problem, so they're the default here
 """
 
 import json
+import os
 import sys
 import threading
 from pathlib import Path
@@ -41,18 +42,37 @@ import mediapipe as mp
 from mediapipe.tasks.python import BaseOptions
 from mediapipe.tasks.python.vision import PoseLandmarker, PoseLandmarkerOptions, RunningMode
 
-_MODEL_PATH = Path(__file__).resolve().parent.parent / "models" / "pose_landmarker_lite.task"
+CONFIG_PATH = Path("config/pose.json")
+MODEL_VARIANTS = ("lite", "full", "heavy")  # MediaPipe Pose Landmarker (BlazePose) model sizes
+
+
+def model_variant() -> str:
+    """Which Pose Landmarker model to load: the CVPHYSIO_POSE_MODEL
+    environment variable if set (for benchmarking one variant without
+    editing a tracked file), else config/pose.json's "model", else "lite".
+    Every evaluation report records it as pose_model."""
+    try:
+        configured = json.loads(CONFIG_PATH.read_text()).get("model", "lite")
+    except (OSError, ValueError):
+        configured = "lite"
+    variant = os.environ.get("CVPHYSIO_POSE_MODEL") or configured
+    if variant not in MODEL_VARIANTS:
+        raise ValueError(f"pose model {variant!r}; must be one of {MODEL_VARIANTS}")
+    return variant
+
+
+MODEL_VARIANT = model_variant()
+_MODEL_PATH = Path(__file__).resolve().parent.parent / "models" / f"pose_landmarker_{MODEL_VARIANT}.task"
 _MODEL_URL = (
     "https://storage.googleapis.com/mediapipe-models/pose_landmarker/"
-    "pose_landmarker_lite/float16/latest/pose_landmarker_lite.task"
+    f"pose_landmarker_{MODEL_VARIANT}/float16/latest/pose_landmarker_{MODEL_VARIANT}.task"
 )
-CONFIG_PATH = Path("config/pose.json")
 
 if not _MODEL_PATH.exists():
     raise FileNotFoundError(
         f"Missing pose-landmarker model bundle at {_MODEL_PATH}. "
         f"Download it from {_MODEL_URL} and save it to that exact path "
-        f"(~5.8MB; gitignored, not committed -- see docs/laptop_setup.md)."
+        f"(gitignored, not committed -- see docs/laptop_setup.md)."
     )
 
 def _create_landmarker() -> PoseLandmarker:

@@ -492,8 +492,8 @@ def main(config_path: str | None = None, rescore_only: bool = False) -> None:
     landmark_space = pose_estimation.load_config().get("landmark_space", "world")
     today = date.today().isoformat()
     benchmark_config_path = Path(config_path) if config_path else BENCHMARK_CONFIG_PATH
-    print(f"Provenance: commit={commit}  dirty={dirty}  landmark_space={landmark_space}  date={today}  "
-          f"rescore_only={RESCORE_ONLY}")
+    print(f"Provenance: commit={commit}  dirty={dirty}  landmark_space={landmark_space}  "
+          f"pose_model={pose_estimation.MODEL_VARIANT}  date={today}  rescore_only={RESCORE_ONLY}")
     print(f"Benchmark config: {benchmark_config_path}   Demo config: {DEMO_CONFIG_PATH}")
     if not MANIFEST_PATH.exists() or not SPLIT_PATH.exists():
         print(f"Missing {MANIFEST_PATH} or {SPLIT_PATH} -- run scripts/build_rehab24_manifest.py first.")
@@ -542,7 +542,8 @@ def main(config_path: str | None = None, rescore_only: bool = False) -> None:
 
     lines = ["# REHAB24-6 benchmark -- shoulder_abduction\n"]
     lines.append(f"_commit: `{commit}` (working tree {'dirty' if dirty else 'clean'})_\n")
-    lines.append(f"_landmark_space: `{landmark_space}` (config/pose.json)_\n")
+    lines.append(f"_landmark_space: `{landmark_space}` (config/pose.json)  "
+                 f"pose_model: `{pose_estimation.MODEL_VARIANT}`_\n")
     lines.append(f"_config: benchmark=`{benchmark_config_path}`  demo=`{DEMO_CONFIG_PATH}`_\n")
     lines.append(f"_date: {today}_\n")
     lines.append(f"Calibration subjects: {split['calibration_subjects']}  "

@@ -97,3 +97,15 @@ def test_concurrent_calls_are_serialised():
     for t in threads:
         t.join()
     assert errors == []
+
+
+def test_model_variant_selection(monkeypatch):
+    """CVPHYSIO_POSE_MODEL overrides config/pose.json; unknown names are refused."""
+    monkeypatch.setenv("CVPHYSIO_POSE_MODEL", "heavy")
+    assert pose_estimation.model_variant() == "heavy"
+    monkeypatch.setenv("CVPHYSIO_POSE_MODEL", "huge")
+    with pytest.raises(ValueError):
+        pose_estimation.model_variant()
+    monkeypatch.delenv("CVPHYSIO_POSE_MODEL")
+    assert pose_estimation.model_variant() == "lite"  # the shipped default
+    assert pose_estimation.MODEL_VARIANT in pose_estimation.MODEL_VARIANTS

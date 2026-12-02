@@ -137,8 +137,8 @@ def main() -> None:
     commit, dirty = bm.git_provenance()
     landmark_space = pose_estimation.load_config().get("landmark_space", "world")
     today = date.today().isoformat()
-    print(f"Provenance: commit={commit}  dirty={dirty}  landmark_space={landmark_space}  date={today}  "
-          f"rescore_only=True")
+    print(f"Provenance: commit={commit}  dirty={dirty}  landmark_space={landmark_space}  "
+          f"pose_model={pose_estimation.MODEL_VARIANT}  date={today}  rescore_only=True")
     if landmark_space != "world":
         print("ABORTING: set config/pose.json's landmark_space to 'world' and re-run.")
         return
@@ -161,7 +161,7 @@ def main() -> None:
     lines = [
         "# Reference-relative scoring evaluation (run 2) -- evaluation subjects, front view\n",
         f"_commit: `{commit}` (working tree {'dirty' if dirty else 'clean'})_\n",
-        f"_landmark_space: `{landmark_space}`_\n",
+        f"_landmark_space: `{landmark_space}`  pose_model: `{pose_estimation.MODEL_VARIANT}`_\n",
         f"_configs: benchmark=`{bm.BENCHMARK_CONFIG_PATH}`  demo=`{bm.DEMO_CONFIG_PATH}`  "
         f"reference_relative=`{REFERENCE_CONFIG_PATH}`_\n",
         f"_date: {today}_\n",
