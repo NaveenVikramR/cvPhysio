@@ -140,11 +140,23 @@ def compute_trunk_lean_deg(landmarks: list[tuple[float, float, float, float]]) -
     downward), so this must only be called on live landmarks, never on
     UI-PRMD's Y-up FK positions. Live-pipeline helper for src/rules.py's
     "trunk lean below limit" rule.
+
+    Depth-free: only x and y are used (z is set to 0), i.e. the lean seen
+    in the camera's image plane -- the sideways compensation a front
+    camera can actually see. With z included (MediaPipe's monocular depth
+    estimate), every correct own-clip abduction rep read 14-17 deg of
+    "lean" and deliberate trunk-lean reps 16-20 deg (no separation); x/y
+    only: 3.9-6.9 vs 11.1-19.2 deg. REHAB24-6 front view, configs re-
+    derived from the calibration subjects: reference_relative balanced
+    accuracy on the evaluation subjects unchanged (82.5%). See
+    docs/open_questions.md item 11.
     """
-    shoulder_mid = (np.asarray(landmarks[LEFT["shoulder"]][:3], dtype=float)
-                     + np.asarray(landmarks[RIGHT["shoulder"]][:3], dtype=float)) / 2
-    hip_mid = (np.asarray(landmarks[LEFT["hip"]][:3], dtype=float)
-               + np.asarray(landmarks[RIGHT["hip"]][:3], dtype=float)) / 2
+    shoulder_mid = (np.asarray(landmarks[LEFT["shoulder"]][:2], dtype=float)
+                     + np.asarray(landmarks[RIGHT["shoulder"]][:2], dtype=float)) / 2
+    hip_mid = (np.asarray(landmarks[LEFT["hip"]][:2], dtype=float)
+               + np.asarray(landmarks[RIGHT["hip"]][:2], dtype=float)) / 2
+    shoulder_mid = np.append(shoulder_mid, 0.0)
+    hip_mid = np.append(hip_mid, 0.0)
     up_point = hip_mid + np.array([0.0, -1.0, 0.0])
     return compute_angle(shoulder_mid, hip_mid, up_point)
 

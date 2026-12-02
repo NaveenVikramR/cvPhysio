@@ -63,6 +63,11 @@
     "tempo": "Move at a steadier, more controlled pace.",
     "insufficient_data": "Keep your whole arm in view."
   },
+  "merge_half_reps": {
+    "value": true,
+    "status": "provisional",
+    "comment": "src.pipeline.HalfRepMerger: merge a detected rep with the next one when it is on the opposite side of the rest angle and starts within HALF_REP_MERGE_GAP_FRAMES (8) frames -- a rotation rep swings both ways through the rest band, so the rep detector otherwise counts its two halves separately. Own clips, subject demo: rot_reference_correct_01 5 -> 3 reps (expected 3), rot_eval_correct_01 15 -> 8 (expected 10); every fault clip unchanged. Not a pipeline-wide change: abduction does not set this key."
+  },
   "experimental_rules": {
     "value": [
       "rotation_range",
@@ -70,6 +75,6 @@
       "trunk_lean"
     ],
     "status": "provisional",
-    "comment": "Own-clip evaluation (subject demo, commit f1a1203): these rules wrongly failed most correct reps or missed their fault (elbow_bent fired on 15/15 correct reps; rotation_range caught 1/6 small-arc reps; trunk_lean 1/5), because the forearm moves in depth, which monocular MediaPipe estimates poorly. Only tempo was reliable (4/4). Shown in the UI as experimental, excluded from the verdict and from spoken cues. Re-checked 2026-12-02: a rep-start debounce and a depth-free 2D proxy did not fix this (docs/open_questions.md item 6), so these stay experimental."
+    "comment": "Own-clip evaluation (subject demo, commit f1a1203): these rules wrongly failed most correct reps or missed their fault (elbow_bent fired on 15/15 correct reps; rotation_range caught 1/6 small-arc reps; trunk_lean 1/5), because the forearm moves in depth, which monocular MediaPipe estimates poorly. Only tempo was reliable (4/4). Shown in the UI as experimental, excluded from the verdict and from spoken cues. Re-checked 2026-12-02: a rep-start debounce and a depth-free 2D proxy did not fix this (docs/open_questions.md item 6). With merge_half_reps (commit de47993), reference_relative mode improved (false-fail on correct reps 9/15 -> 0/8; rotation_range caught 1/6 -> 4/6 small-arc reps) but that is 6 fault reps from one subject, and absolute mode did not improve (elbow_bent wrong on 8/8 correct reps, rotation_range 1/6), so all three stay experimental."
   }
 }

@@ -342,6 +342,12 @@ def process_clip_reps(video_path: Path, exercise: str) -> tuple[list[dict], floa
                 "trunk_lean_deg": payload["trunk_lean_deg"], "valid_fraction": payload["valid_fraction"],
             })
         n_frames += 1
+    held = session.stop()  # a rep src.pipeline.HalfRepMerger was still holding at the clip's end
+    if held is not None:
+        detected_reps.append({
+            "angle_deg": held["angle_deg"], "elbow_angle_deg": held["elbow_angle_deg"],
+            "trunk_lean_deg": held["trunk_lean_deg"], "valid_fraction": held["valid_fraction"],
+        })
     elapsed = time.perf_counter() - start_t
     cap.release()
     fps_measured = n_frames / elapsed if elapsed > 0 else float("nan")

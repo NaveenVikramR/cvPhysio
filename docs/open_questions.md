@@ -55,7 +55,8 @@ than necessarily changed.
     fault_fast 4/5 reps. Cause, seen on `rot_eval_correct_01.mp4`: the
     rest baseline sits ~120 deg and each rep swings to ~158 deg one way
     and ~60 deg the other, crossing the rest band in between, so
-    `RepDetector`'s out-and-back model splits one rep into half-reps;
+    `RepDetector`'s out-and-back model splits one rep into half-reps
+    (partly fixed, see the half-rep merge below);
     the angles also depend on MediaPipe depth (demo config at c8a4102:
     elbow_bent fired on 15/15 correct reps, rotation_range caught 1/6
     small-arc reps, trunk_lean 1/5 trunk reps). Two fixes were tried and dropped:
@@ -77,9 +78,23 @@ than necessarily changed.
     0.61 s); the demo config's tempo rule caught 4/4 detected fast reps
     and wrongly fired on 1/15 correct reps. `rotation_range`, `elbow_bent`
     and `trunk_lean` stay in `experimental_rules` (shown, excluded from the
-    verdict and spoken cues). A biphasic rep model (merge an outward and
-    a return half-rep on opposite sides of the baseline) or a side
-    camera would be the next things to try; neither was attempted.
+    verdict and spoken cues).
+    **Half-rep merge (de47993, kept):** `src.pipeline.HalfRepMerger`,
+    enabled by `"merge_half_reps": true` in the rotation config only,
+    merges a rep with the next one on the opposite side of the baseline
+    that starts within 8 frames. `evaluate_own_clips.py` at de47993
+    (clean): eval correct 15 -> 8/10 reps, reference clip 5 -> 3/3,
+    every fault clip unchanged (1/5, 6/5, 5/5, 4/5); abduction 30/30
+    and REHAB24-6 front view 2/9 exact, +1.56, both unchanged.
+    Because the reference now holds whole reps, reference_relative
+    scoring changed: false-fail on correct reps 9/15 -> 0/8 (95% CI
+    [0%, 32.4%]), rotation_range caught 1/6 -> 4/6 small-arc reps (CI
+    [30.0%, 90.3%]), tempo 1/4 fast reps (unchanged). Absolute mode is
+    unchanged in kind (elbow_bent wrong on 8/8 correct reps,
+    rotation_range 1/6). rotation_range stays experimental: 6 small-arc
+    reps from one person, and only in reference_relative mode. Still
+    undercounting correct reps (8/10) and fault_elbow (1/5); a side
+    camera was not tried.
 
 7. **Calibration recovery pops one sample, not the whole window, on a
     high-stdev window.** `if stdev(calib_window) > 6.0: calib_window.popleft()`
@@ -106,6 +121,34 @@ than necessarily changed.
     A minor, undocumented convention: `LEFT if left_visibility >=
     right_visibility else RIGHT` — not wrong, just never stated as
     intentional anywhere outside the code itself.
+
+11. **Abduction `trunk_lean` and `elbow_straight` on webcam video
+    (2026-12-02).** Per-rep features on own clips (subject demo) showed
+    `trunk_lean` did not measure lean: with MediaPipe depth included,
+    correct reps read 14-17 deg and trunk-lean reps 16-20 deg, with the
+    low-arm/elbow clips at 10-12 deg (a per-clip offset). Reference-
+    relative mode caught 0/5 trunk faults with it (peak_angle flagged
+    those reps instead).
+    - **Fixed (f091e1e):** `compute_trunk_lean_deg()` is now x/y only.
+      Own clips: correct/other reps 3.9-6.9 deg vs trunk-lean reps
+      11.1-19.2. Checked on REHAB24-6 first (configs re-derived from
+      calibration subjects 1-2, held-out subjects 3,4,5,7,8,9 scored):
+      reference_relative balanced accuracy 82.5% -> 82.5%, absolute
+      benchmark config 56.2% -> 57.8% (9f640d2, clean). Own clips at
+      9f640d2: reference_relative trunk_lean 0/5 -> 5/5 trunk faults,
+      false-fail 0/10 (unchanged); demo (absolute) false-fail 7/10 ->
+      0/10, but trunk_lean there now catches 3/5 trunk faults (was 5/5)
+      because `max_trunk_lean_deg` = 15 is a placeholder set for the old
+      angle. REHAB24-6's correct reps put p95 at 4.1 deg (benchmark
+      config) and own correct reps reach 6.9 deg, so a new absolute value
+      needs more than one subject; left at 15. Rotation's trunk_lean is
+      still 0/5 in reference_relative mode and stays experimental.
+    - **Not fixed:** `elbow_straight` caught 3/5 own elbow faults in
+      reference_relative mode; the 3D elbow minimum overlaps (faults
+      130-144 deg, correct 140-147). A depth-free (x/y) elbow angle
+      separated own clips but dropped REHAB24-6 reference_relative
+      balanced accuracy 82.5% -> 64.1% (detection 29/31 -> 22/31), so it
+      was rejected: a single-subject result that does not transfer.
 
 ## Resolved
 

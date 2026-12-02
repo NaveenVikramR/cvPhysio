@@ -56,6 +56,7 @@ estimate; the file's `notice` says so.
 | `tol_elbow_dev_deg` | degrees | reference_relative: allowed elbow drift beyond the reference's median drift | `10` |
 | `tol_trunk_deg`, `tol_tempo_frac` | degrees / fraction | reference_relative: same meaning as for abduction | `5`, `0.3` |
 | `cues.{rotation_range,elbow_bent,trunk_lean,tempo,insufficient_data}` | — | cue text per rule | (strings) |
+| `merge_half_reps` | bool | `src.pipeline.Session` merges a detected rep with the next one on the opposite side of the rest angle that starts within `HALF_REP_MERGE_GAP_FRAMES` frames (`HalfRepMerger`; a held rep is returned by `Session.stop()`). Absent = off, as in the abduction config | `true` |
 
 Every rules config has a `mode` key that is optional (`"absolute"` if
 missing). The live configs currently have no `mode` key.

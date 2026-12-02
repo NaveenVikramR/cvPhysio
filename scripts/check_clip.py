@@ -64,6 +64,9 @@ def gather_stats(video_path: Path, exercise: str) -> dict:
         elif event == "rep_discarded":
             stats["discards"].append({"reason_code": payload["reason_code"], "frame": idx})
         idx += 1
+    held = session.stop()  # a rep src.pipeline.HalfRepMerger was still holding at the clip's end
+    if held is not None:
+        stats["reps"].append({"valid_fraction": held["valid_fraction"], "end_frame": idx - 1})
     cap.release()
     stats["n_frames"] = idx
     return stats
