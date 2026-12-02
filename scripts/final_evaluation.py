@@ -26,6 +26,7 @@ case the summary is stamped NOT FOR THE REPORT.
 
 import argparse
 import csv
+import importlib.util
 import re
 import subprocess
 import sys
@@ -40,7 +41,14 @@ SUMMARY = RESULTS / "final_summary.md"
 MANIFEST = Path("data/own_manifest.csv")
 REHAB24_MANIFEST = Path("data/rehab24_manifest.csv")
 EXERCISES = ("shoulder_abduction", "shoulder_rotation")
+REQUIRED_MODULES = ("mediapipe", "cv2", "numpy", "pandas", "sklearn")
 PROVENANCE_RE = re.compile(r"_commit: `([0-9a-f]{40})` \((working tree clean|working tree dirty)\)_")
+
+
+def missing_modules(modules=REQUIRED_MODULES) -> list[str]:
+    """Project packages this interpreter can't import (e.g. the system
+    Python instead of the project's .venv)."""
+    return [m for m in modules if importlib.util.find_spec(m) is None]
 
 
 def git_state(cwd: Path = ROOT) -> tuple[str, bool]:
@@ -196,6 +204,13 @@ def main(argv=None) -> int:
     p.add_argument("--skip-rehab24", action="store_true")
     p.add_argument("--allow-dirty", action="store_true", help="run anyway; the summary is marked not for the report")
     args = p.parse_args(argv)
+
+    missing = missing_modules()
+    if missing:
+        print(f"This Python ({sys.executable}) can't import {', '.join(missing)} -- every step would fail.\n"
+              "Run it with the project's virtual environment instead, e.g.\n"
+              "    .venv\\Scripts\\python.exe scripts/final_evaluation.py")
+        return 3
 
     commit, dirty = git_state()
     if dirty and not args.allow_dirty:

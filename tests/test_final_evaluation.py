@@ -92,7 +92,18 @@ def test_dirty_summary_is_stamped():
     assert "NOT FOR THE REPORT" in md
 
 
+def test_stops_early_without_project_packages(monkeypatch, capsys):
+    monkeypatch.setattr(fe, "missing_modules", lambda: ["mediapipe"])
+    assert fe.main([]) == 3
+    assert "can't import mediapipe" in capsys.readouterr().out
+
+
+def test_missing_modules_reports_only_unimportable():
+    assert fe.missing_modules(("os", "no_such_module_xyz")) == ["no_such_module_xyz"]
+
+
 def test_refuses_dirty_tree(monkeypatch):
+    monkeypatch.setattr(fe, "missing_modules", lambda: [])
     monkeypatch.setattr(fe, "git_state", lambda cwd=fe.ROOT: (HEAD, True))
     monkeypatch.setattr(fe.subprocess, "run", lambda *a, **k: None)
     assert fe.main([]) == 2
