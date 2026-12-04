@@ -201,3 +201,27 @@ def test_stale_reference_is_not_used(workdir):
     at = run_page("session")
     assert any("recorded before the trunk-lean measurement changed" in w.value for w in at.warning)
     assert any("Standard thresholds" in m.value for m in at.markdown)
+
+
+@pytest.mark.parametrize("view", ["Standard", "Large", "Full screen"])
+def test_every_view_runs_a_replayed_session(workdir, view):
+    """The View control is display only: each view completes the same
+    replayed session and logs it. Full screen hides the sidebar via CSS."""
+    from src.tracking import load_history
+    clip = _write_clip(workdir / "data" / "recordings" / "demo" / "abd_eval_correct_01.mp4")
+    at = run_page("session", session_running=True, voice_on=False, video_view=view,
+                  session_source_kind="Recorded clip", session_source_clip=clip)
+    assert any("Session complete" in m.value for m in at.markdown)
+    assert len(load_history("p01")) == 4  # the 3 fixture sessions + this one
+    css = " ".join(m.value for m in at.markdown)
+    assert ('data-testid="stSidebar"' in css) == (view == "Full screen")
+
+
+def test_view_choice_is_shared_between_pages(workdir):
+    def control(at, page):
+        return next(w for w in at.get("button_group") if w.key == f"{page}_view")
+    at = run_page("reference", video_view="Large")
+    assert control(at, "reference").value == "Large"
+    at = run_page("session", video_view="Full screen", session_running=False)
+    assert control(at, "session").value == "Full screen"
+    assert not control(at, "session").disabled

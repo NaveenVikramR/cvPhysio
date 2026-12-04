@@ -58,6 +58,67 @@ def inject_css() -> None:
     st.markdown(CSS, unsafe_allow_html=True)
 
 
+# Video size on the Live session and Record reference pages. Display only:
+# capture, scoring, logging and rep detection are the same in every view.
+VIEW_STANDARD, VIEW_LARGE, VIEW_FULL = "Standard", "Large", "Full screen"
+VIEW_OPTIONS = (VIEW_STANDARD, VIEW_LARGE, VIEW_FULL)
+VIEW_STATE_KEY = "video_view"  # shared by both pages
+
+_WIDE_CSS = """
+<style>
+.block-container {max-width: none;}
+[data-testid="stImage"] img {max-height: 78vh; width: auto !important; margin: 0 auto; display: block;}
+</style>
+"""
+_FULL_CSS = """
+<style>
+[data-testid="stSidebar"], [data-testid="stSidebarCollapsedControl"], [data-testid="stHeader"],
+[data-testid="stToolbar"], [data-testid="stDecoration"] {display: none !important;}
+.cv-hero {display: none;}
+.block-container {padding: .8rem 1.2rem 0 1.2rem; max-width: none;}
+[data-testid="stImage"] img {max-height: calc(100vh - 190px);}
+</style>
+"""
+
+
+def view_control(col, page_key: str, disabled: bool = False) -> str:
+    """The Standard | Large | Full screen picker, drawn in `col`. The choice
+    is kept in session_state[VIEW_STATE_KEY], so both pages share it. It is
+    disabled while a session runs: any widget change reruns the page, and a
+    rerun would end the running session and start a new one."""
+    current = st.session_state.get(VIEW_STATE_KEY, VIEW_STANDARD)
+    picked = col.segmented_control("View", VIEW_OPTIONS, default=current, key=f"{page_key}_view",
+                                   disabled=disabled,
+                                   help="Video size. Full screen hides the sidebar; press F11 as well for the "
+                                        "browser's own full screen. Stop the session to change it.")
+    mode = picked or current  # clicking the selected option again deselects it: keep the old view
+    st.session_state[VIEW_STATE_KEY] = mode
+    if mode == VIEW_FULL:
+        st.markdown(_WIDE_CSS + _FULL_CSS, unsafe_allow_html=True)
+    elif mode == VIEW_LARGE:
+        st.markdown(_WIDE_CSS, unsafe_allow_html=True)
+    return mode
+
+
+def video_layout(mode: str, below: list[float], top=None):
+    """(frame slot, side containers). Standard: video left, one side column
+    on the right (every side container is that column, so slots stack in
+    the order the caller creates them). Large / Full screen: the video takes
+    the full width and the side containers are a row of columns below it,
+    sized by `below`. In Full screen the video and that row go in `top` (a
+    container the page reserved under its title, which full screen hides),
+    so the picture starts at the top of the window instead of below the
+    setup controls."""
+    if mode == VIEW_STANDARD:
+        video_col, side_col = st.columns([3, 2], gap="large")
+        return video_col.empty(), [side_col] * len(below)
+    area = top if (mode == VIEW_FULL and top is not None) else st.container()
+    with area:
+        frame_slot = st.empty()
+        side = list(st.columns(below, gap="medium"))
+    return frame_slot, side
+
+
 def esc(text) -> str:
     return html.escape(str(text))
 

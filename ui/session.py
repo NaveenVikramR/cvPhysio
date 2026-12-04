@@ -22,7 +22,7 @@ from src.tracking import DiscardRecord, RepRecord, SessionTracker
 from ui.overlay import draw_pose_overlay, rule_colours
 from ui.sources import WEBCAM, FrameClock, open_source, source_picker
 from ui.components import (chip, current_exercise, hero, rule_breakdown, kpi, load_reference_for, require_patient,
-                           verdict_html)
+                           verdict_html, video_layout, view_control)
 
 CLASSIFIER_WARNING = ("Classifier scoring was trained on UI-PRMD Kinect recordings, not webcam video, and is "
                       "biased on live reps. Use it for comparison only.")
@@ -76,6 +76,7 @@ def render(scorer: str) -> None:
     exercise = current_exercise()
     hero(f"Live session: {EXERCISES[exercise]}", "Face the camera, hold the start position still for a "
                                                 "moment, then do your reps at a steady pace.")
+    video_top = st.container()  # the video's place in Full screen (see video_layout)
 
     rules_config = classifier = correct_ranges = None
     reference = None
@@ -114,7 +115,8 @@ def render(scorer: str) -> None:
     c1, c2, c3, c4 = st.columns([1.2, 1.2, 1.4, 1.2])
     target = c1.number_input("Target reps", min_value=1, max_value=50, value=10, disabled=running)
     c2.toggle("Voice feedback", value=not guest, key="voice_on", disabled=guest)
-    o1, o2, _ = st.columns([1.2, 1.2, 2.6])
+    o1, o2, o3 = st.columns([1.2, 1.2, 2.6])
+    view = view_control(o3, "session", disabled=running)
     show_skeleton = o1.toggle("Show skeleton and angles", value=True, key="show_skeleton")
     mirror = o2.toggle("Mirror view", value=not guest and (source is None or source.kind == WEBCAM), key="mirror_view",
                        help="Flip the picture like a mirror. Display only; scoring is unaffected.")
@@ -133,12 +135,13 @@ def render(scorer: str) -> None:
             st.info("Tip: record a reference first (Record reference page) so scoring adapts to this patient.")
         return
 
-    video_col, side_col = st.columns([3, 2], gap="large")
-    frame_slot = video_col.empty()
-    with side_col:
+    frame_slot, (count_col, status_col, verdict_col) = video_layout(view, [1, 1, 2], top=video_top)
+    with count_col:
         counter_slot = st.empty()
         progress_slot = st.empty()
+    with status_col:
         status_slot = st.empty()
+    with verdict_col:
         verdict_slot = st.empty()
 
     if source is None:  # "Recorded clip" chosen but the clip was cleared mid-run

@@ -13,7 +13,8 @@ from src.feedback import draw_overlay
 from src.pipeline import Session, build_smoother
 from ui.overlay import draw_pose_overlay
 from ui.sources import WEBCAM, FrameClock, open_source, source_picker
-from ui.components import chip, current_exercise, hero, kpi, load_reference_for, nice_time, require_patient
+from ui.components import (chip, current_exercise, hero, kpi, load_reference_for, nice_time, require_patient,
+                           video_layout, view_control)
 
 
 def _show_reference(ref: dict, exercise: str) -> None:
@@ -37,6 +38,7 @@ def render() -> None:
     hero(f"Record reference: {EXERCISES[exercise]}",
          "The patient does a few correct reps while the therapist watches. Later sessions are scored against "
          "this patient's own movement, which tolerates individual range and camera position.")
+    video_top = st.container()  # the video's place in Full screen (see video_layout)
 
     existing = load_reference_for(pid, exercise)
     if existing:
@@ -48,9 +50,11 @@ def render() -> None:
 
     recording = st.session_state.get("reference_recording", False)
     source = source_picker("reference_source", disabled=recording, guest=st.session_state.get("guest", False))
-    mirror = st.toggle("Mirror view", value=not st.session_state.get("guest", False) and (source is None or source.kind == WEBCAM),
+    m1, m2 = st.columns([1.2, 2.6])
+    mirror = m1.toggle("Mirror view", value=not st.session_state.get("guest", False) and (source is None or source.kind == WEBCAM),
                        key="reference_mirror",
                        help="Flip the picture like a mirror. Display only; the reference is unaffected.")
+    view = view_control(m2, "reference", disabled=recording)
     c1, c2, c3 = st.columns([1.2, 1.4, 1.2])
     k = int(c1.number_input("Reps to capture", min_value=2, max_value=10, value=rules_module.DEFAULT_REFERENCE_K,
                             disabled=recording))
@@ -70,9 +74,8 @@ def render() -> None:
             st.warning(st.session_state.reference_note)
         return
 
-    video_col, side_col = st.columns([3, 2], gap="large")
-    frame_slot = video_col.empty()
-    status_slot = side_col.empty()
+    frame_slot, (status_col,) = video_layout(view, [1], top=video_top)
+    status_slot = status_col.empty()
     if source is None:
         st.session_state.reference_recording = False
         st.rerun()
