@@ -10,9 +10,20 @@ from src.feature_extraction import EXERCISES
 from src import rules as rules_module
 from src.feedback import rule_label
 from src.tracking import load_history, rule_pass_rates
-from ui.components import current_exercise, hero, history_frame, kpi, require_patient
+from ui.components import current_exercise, esc, hero, history_frame, kpi, nice_time, require_patient
 
 TEAL = "#0F766E"
+
+
+def physio_messages(history: list[dict], limit: int = 3) -> None:
+    """The physio's replies to the most recent sessions, newest first."""
+    replies = [s for s in reversed(history) if s.get("physio_reply")][:limit]
+    for s in replies:
+        st.markdown(f"<div class='cv-card'><h4>Message from your physio</h4>"
+                    f"<div>{esc(s['physio_reply'])}</div>"
+                    f"<div class='cv-muted'>About your session on {esc(nice_time(s.get('started_at')))}"
+                    + (f" · you said: “{esc(s['patient_note'][:120])}”" if s.get("patient_note") else "")
+                    + "</div></div>", unsafe_allow_html=True)
 
 
 def render() -> None:
@@ -20,6 +31,7 @@ def render() -> None:
     exercise = current_exercise()
     hero(f"Progress: {EXERCISES[exercise]}", "How form and volume have changed across sessions.")
     history = [s for s in load_history(pid, exercise=exercise) if s.get("total_reps", 0) > 0]
+    physio_messages(history)
     df = history_frame(history)
     if df.empty:
         st.info("No completed sessions with reps yet. Run a live session to start the history.")

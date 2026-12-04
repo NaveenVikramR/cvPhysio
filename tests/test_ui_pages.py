@@ -225,3 +225,26 @@ def test_view_choice_is_shared_between_pages(workdir):
     at = run_page("session", video_view="Full screen", session_running=False)
     assert control(at, "session").value == "Full screen"
     assert not control(at, "session").disabled
+
+
+def test_checkin_reply_round_trip_through_the_pages(workdir):
+    """Session summary -> patient check-in form; therapist sees the note,
+    pain flag and reply box; Progress shows the reply."""
+    from src.tracking import load_history, save_physio_reply, save_session_feedback
+    history = load_history("p01")
+    newest = history[-1]
+    summary = dict(newest, accuracy_pct=80.0)
+    at = run_page("session", last_session_summary=summary)
+    assert any(b.label == "Send to my physio" for b in at.get("form_submit_button"))
+
+    for s, pain in zip(history, (3, 5, 7)):
+        save_session_feedback(s["summary_file"], pain=pain, note="sore at the top" if pain == 7 else "")
+    at = run_page("therapist")
+    text = " ".join(m.value for m in at.markdown) + " ".join(w.value for w in at.warning)
+    assert "sore at the top" in text and "3/10 → 5/10 → 7/10" in text
+    assert any(e.label.startswith(":red[") for e in at.expander)
+    assert "high (7/10), rising 3 → 5 → 7" in at.dataframe[0].value["Pain flag"].tolist()
+
+    save_physio_reply(newest["summary_file"], "Rest two days, then smaller arcs.")
+    at = run_page("progress")
+    assert any("Message from your physio" in m.value and "Rest two days" in m.value for m in at.markdown)

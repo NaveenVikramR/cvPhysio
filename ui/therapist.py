@@ -3,6 +3,8 @@ fault breakdown, sessions, reference and notes."""
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import altair as alt
 import pandas as pd
 import streamlit as st
@@ -10,10 +12,26 @@ import streamlit as st
 from src import rules as rules_module
 from src.feature_extraction import EXERCISES
 from src.feedback import rule_label
-from src.tracking import list_patients, load_history, load_patient, save_patient
+from src.tracking import (NOTE_MAX_CHARS, PAIN_FLAG_THRESHOLD, high_pain, list_patients, load_history, load_patient,
+                          pain_rising, save_patient, save_physio_reply)
 from ui.components import chip, esc, hero, history_frame, kpi, load_reference_for, nice_time
 
 TEAL = "#0F766E"
+PAIN_CAPTION = (f"Pain flag: above {PAIN_FLAG_THRESHOLD}/10, or rising over the last three rated sessions. "
+                "Provisional, not clinical: the cut-off follows a common physiotherapy convention (0-2 safe, "
+                "2-5 acceptable, above 5 high risk), not a validated threshold.")
+
+
+def pain_flag_text(history: list[dict]) -> str:
+    """'' or a short flag for the overview: latest rating above the
+    threshold and/or rising over the last three rated sessions."""
+    rated = [s for s in history if s.get("pain_0_10") is not None]
+    flags = []
+    if rated and high_pain(rated[-1]):
+        flags.append(f"high ({rated[-1]['pain_0_10']}/10)")
+    if (rise := pain_rising(history)) is not None:
+        flags.append("rising " + " → ".join(map(str, rise)))
+    return ", ".join(flags)
 
 
 def _ref_state(pid: str, exercise: str) -> str:
@@ -34,6 +52,8 @@ def overview_table(patients: list[dict]) -> pd.DataFrame:
             "Sessions": len(history),
             "Last session": nice_time(last.get("started_at")) if last else "—",
             "Last good form %": last.get("accuracy_pct"),
+            "Pain flag": pain_flag_text(history) or "—",
+            "Unreplied notes": sum(1 for s in history if s.get("patient_note") and not s.get("physio_reply")),
             **{f"Reference: {EXERCISES[e]}": _ref_state(p["id"], e) for e in EXERCISES},
         })
     return pd.DataFrame(rows)
@@ -78,8 +98,53 @@ def fault_breakdown(pid: str, exercise: str, config: dict) -> None:
                    + ("Experimental rules are not scored." if rules_module.experimental_rules(config) else ""))
 
     st.markdown("#### Sessions")
-    table = df.assign(date=df["date"].map(lambda d: d.strftime("%d %b %Y %H:%M") if d is not None else ""))
+    table = df.assign(date=df["date"].map(lambda d: d.strftime("%d %b %Y %H:%M") if d is not None else ""),
+                      pain=[s.get("pain_0_10") for s in history],
+                      note=["yes" if s.get("patient_note") else "" for s in history])
     st.dataframe(table, hide_index=True, width="stretch")
+    checkins(history, exercise)
+
+
+def checkins(history: list[dict], exercise: str, limit: int = 10) -> None:
+    """Patient check-ins (pain, difficulty, note) per session, newest first,
+    each with a reply box. Stored in that session's summary JSON."""
+    st.markdown("#### Check-ins and replies")
+    if (rise := pain_rising(history)) is not None:
+        st.warning("Pain has risen over the last three rated sessions: " + " → ".join(f"{p}/10" for p in rise))
+    shown = [s for s in reversed(history) if "summary_file" in s][:limit]
+    if not any(s.get("note_at") for s in shown):
+        st.caption("No check-ins yet. Patients can rate pain and leave a note after each session.")
+    for s in shown:
+        pain = s.get("pain_0_10")
+        title = nice_time(s.get("started_at"))
+        title += f" · pain {pain}/10" if pain is not None else (" · pain not rated" if s.get("note_at") else "")
+        if s.get("difficulty"):
+            title += f" · {s['difficulty']}"
+        if s.get("patient_note"):
+            title += " · note"
+        if high_pain(s):
+            title = ":red[:material/warning: " + title + "]"
+        with st.expander(title, expanded=bool(s.get("patient_note")) and not s.get("physio_reply")):
+            if s.get("patient_note"):
+                st.markdown(f"**Patient:** {esc(s['patient_note'])}")
+            elif s.get("note_at"):
+                st.caption("Check-in without a note.")
+            else:
+                st.caption("No check-in for this session.")
+            if s.get("physio_reply"):
+                st.markdown(f"**Your reply** ({nice_time(s.get('reply_at'))}): {esc(s['physio_reply'])}")
+            key = Path(s["summary_file"]).name
+            with st.form(f"reply_{exercise}_{key}"):
+                reply = st.text_area("Reply to patient", value=s.get("physio_reply", ""), max_chars=NOTE_MAX_CHARS,
+                                     key=f"reply_text_{key}")
+                if st.form_submit_button("Save reply"):
+                    try:
+                        save_physio_reply(s["summary_file"], reply)
+                    except (OSError, ValueError) as exc:
+                        st.error(f"Could not save the reply: {exc}")
+                    else:
+                        st.rerun()
+    st.caption(PAIN_CAPTION)
 
 
 def render() -> None:
@@ -91,6 +156,7 @@ def render() -> None:
     st.dataframe(overview_table(patients), hide_index=True, width="stretch",
                  column_config={"Last good form %": st.column_config.ProgressColumn(
                      "Last good form %", min_value=0, max_value=100, format="%.0f%%")})
+    st.caption(PAIN_CAPTION)
 
     ids = [p["id"] for p in patients]
     default = ids.index(st.session_state.get("patient_id")) if st.session_state.get("patient_id") in ids else 0

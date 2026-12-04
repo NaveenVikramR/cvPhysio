@@ -159,12 +159,79 @@ def load_history(user_id: str, logs_dir: Path | str = LOGS_DIR, exercise: str | 
             continue  # "demo" must not pick up "demo_2"'s files via the glob
         stem = summary_file.name.removesuffix(".summary.json")
         summary["log_file"] = str(summary_file.with_name(stem + ".csv"))
+        summary["summary_file"] = str(summary_file)
         if "started_at" not in summary and (m := _STAMP.search(stem)):
             summary["started_at"] = datetime.strptime(m.group(1), "%Y%m%dT%H%M%SZ").replace(
                 tzinfo=timezone.utc).isoformat()
         summaries.append(summary)
     summaries.sort(key=lambda s: s.get("started_at", ""))
     return summaries
+
+
+# --- Patient check-in and physio reply, stored in the session's summary JSON ---
+# Optional fields, absent from older summaries: patient_note, pain_0_10,
+# difficulty, note_at (patient, after the session); physio_reply, reply_at
+# (therapist). Rendering only reads them; scoring never does.
+
+DIFFICULTY_LEVELS = ("Easy", "OK", "Hard")
+NOTE_MAX_CHARS = 500
+# Provisional, not clinical: a common physiotherapy convention reads pain
+# 0-2 as safe, 2-5 as acceptable and above 5 as high risk. Not a validated
+# cut-off and not set by a physiotherapist for this project.
+PAIN_FLAG_THRESHOLD = 5
+
+
+def _now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def _update_summary(summary_file: Path | str, fields_: dict) -> dict:
+    """Merges fields_ into one saved summary JSON and returns the result.
+    Writes to a temporary file first, so a crash never leaves half a file."""
+    path = Path(summary_file)
+    data = json.loads(path.read_text())
+    data.update(fields_)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(data, indent=2))
+    tmp.replace(path)
+    return data
+
+
+def save_session_feedback(summary_file: Path | str, pain: int | None = None, difficulty: str | None = None,
+                          note: str = "") -> dict:
+    """The patient's end-of-session check-in. pain 0-10 or None (skipped);
+    difficulty one of DIFFICULTY_LEVELS or None; note trimmed and cut to
+    NOTE_MAX_CHARS. Raises ValueError for an out-of-range pain or an
+    unknown difficulty."""
+    if pain is not None and (isinstance(pain, bool) or not isinstance(pain, int) or not 0 <= pain <= 10):
+        raise ValueError(f"pain must be an integer 0-10 or None, not {pain!r}")
+    if difficulty is not None and difficulty not in DIFFICULTY_LEVELS:
+        raise ValueError(f"difficulty must be one of {DIFFICULTY_LEVELS} or None, not {difficulty!r}")
+    return _update_summary(summary_file, {"pain_0_10": pain, "difficulty": difficulty,
+                                          "patient_note": (note or "").strip()[:NOTE_MAX_CHARS],
+                                          "note_at": _now_iso()})
+
+
+def save_physio_reply(summary_file: Path | str, reply: str) -> dict:
+    """The therapist's reply to one session, cut to NOTE_MAX_CHARS."""
+    return _update_summary(summary_file, {"physio_reply": (reply or "").strip()[:NOTE_MAX_CHARS],
+                                          "reply_at": _now_iso()})
+
+
+def high_pain(summary: dict, threshold: int = PAIN_FLAG_THRESHOLD) -> bool:
+    pain = summary.get("pain_0_10")
+    return pain is not None and pain > threshold
+
+
+def pain_rising(history: list[dict]) -> list[int] | None:
+    """The last three pain ratings (oldest first) if each was higher than
+    the one before, else None. history is oldest first, as load_history
+    returns it; sessions without a rating are skipped."""
+    rated = [s["pain_0_10"] for s in history if s.get("pain_0_10") is not None]
+    last = rated[-3:]
+    if len(last) == 3 and last[0] < last[1] < last[2]:
+        return last
+    return None
 
 
 def load_session_reps(log_file: Path | str) -> list[dict]:
