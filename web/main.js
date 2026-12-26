@@ -6,7 +6,10 @@ const EXERCISE = "shoulder_abduction";
 const POSITION_HINT_EVERY_MS = 6000;
 // The rep detector's limits are in frames and were set at about 30 frames/s, so faster
 // cameras are thinned to that. See docs/web_app.md, "First phone test".
-const MIN_FRAME_GAP_MS = 25;
+// Paced against a schedule, not "at least N ms since the last frame": an iPhone delivering
+// 41 frames/s fell just under such a limit and was cut to 18.
+const FRAME_INTERVAL_MS = 1000 / 30;
+const EARLY_OK_MS = 4; // frames arrive a little unevenly
 const CALIBRATE_BEFORE_GO_S = 3; // learn the rest position during the end of the countdown
 
 const $ = (id) => document.getElementById(id);
@@ -228,14 +231,14 @@ async function duringExercise(values, t) {
 let loopId = 0; // turning the camera off and quickly on again must not leave two loops running
 async function loop() {
   const id = ++loopId;
-  let lastStamp = 0, lastUsed = -Infinity;
+  let lastStamp = 0, dueAt = -Infinity;
   while (phase !== "off" && id === loopId) {
     if (clip && (stepFps ? (run.frames + 0.5) / stepFps >= video.duration : video.ended)) return finish();
     const arrived = await nextFrame();
     const now = performance.now();
     if (phase === "off" || id !== loopId) break;
-    if (arrived === null || video.readyState < 2 || (!stepFps && arrived - lastUsed < MIN_FRAME_GAP_MS)) continue;
-    lastUsed = arrived;
+    if (arrived === null || video.readyState < 2 || (!stepFps && arrived < dueAt - EARLY_OK_MS)) continue;
+    dueAt = Math.max(dueAt + FRAME_INTERVAL_MS, arrived);
     lastStamp = stepFps ? lastStamp + 33 : Math.max(lastStamp + 1, Math.round(now)); // must increase
     const pose = landmarker.detectForVideo(video, lastStamp);
     if (phase === "exercise") run.poseMs.push(performance.now() - now);
@@ -301,11 +304,18 @@ $("main").onclick = () => {
 $("off").onclick = cameraOff;
 $("mode").textContent = `Switch to ${mode === "CPU" ? "GPU" : "CPU"} mode`;
 $("mode").onclick = () => { query.set("mode", mode === "CPU" ? "GPU" : "CPU"); location.search = query; };
+let askedForActual = false;
 $("copy").onclick = async () => {
+  if (!$("actual").value && !askedForActual) { // ask once; a second press copies anyway
+    askedForActual = true;
+    say("First type how many reps you really did, then press Copy results again.");
+    return $("actual").focus();
+  }
+  askedForActual = false;
   report();
   // Every frame's angle, so a miscount can be replayed through the detector. Numbers only, no video.
   const trace = run.trace.map((a) => a == null ? "-" : Math.round(a)).join(" ");
-  const text = [`cvPhysio web test 3   Reps really done: ${$("actual").value || "not entered"}   Counted: ${run.reps.length}`,
+  const text = [`cvPhysio web test 4   Reps really done: ${$("actual").value || "not entered"}   Counted: ${run.reps.length}`,
     $("reps").textContent, $("stats").textContent, `Arm angle, every frame: ${trace}`].join("\n");
   try { await navigator.clipboard.writeText(text); $("copy").textContent = "Copied"; }
   catch { $("copy").textContent = "Copy failed: take a screenshot"; }

@@ -92,6 +92,19 @@ These settings were picked using these traces, so the traces don't prove they
 work. A new recording has to. `app.py` still has the original detector and both
 faults; whether to change it is decided after that.
 
+## Third phone test (2026-12-26), normal reps
+
+Same iPhone and person, a new recording not used to pick the settings.
+
+- **5 counted, 5 full raises in the trace**, with matching peaks (94-108°) and
+  no false reps. The true number wasn't entered, so 5 comes from the trace.
+- Replayed with the original detector, the trace also gives 5. So here the fix
+  that mattered was starting with the arm down ("Go"), not the new baseline.
+  The slow-rep test, which does depend on the baseline, is still to come.
+- **18.4 frames/s used of 40.6 delivered.** The page skipped frames less than
+  25 ms after the last one, and these arrive about every 24.6 ms. *Changed:*
+  frames are now paced to 30/s. To be confirmed on the phone.
+
 ## Known problems
 
 - **Angles differ from the PC version.** On the first rep of one
