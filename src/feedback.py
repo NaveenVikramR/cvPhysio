@@ -7,8 +7,8 @@ import queue
 import threading
 import time
 
-import cv2
-import pyttsx3
+# cv2 and pyttsx3 are imported where they are used, so the engine modules that
+# need only this file's text helpers also load in a browser (web/), which has neither.
 
 CORRECT_MESSAGE = "Good form, keep going."
 INCORRECT_MESSAGE = "Adjust your form."
@@ -31,10 +31,18 @@ def low_visibility_message(failed_landmarks: list[int]) -> str:
 
 
 def draw_overlay(frame, text: str, is_correct: bool | None):
+    import cv2
+
     color = (0, 200, 0) if is_correct else (0, 0, 220) if is_correct is False else (0, 165, 255)
     return cv2.putText(
         frame, text, (10, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.8, color, 2, cv2.LINE_AA
     )
+
+
+def _default_engine():
+    import pyttsx3
+
+    return pyttsx3.init()
 
 
 class _SpeechWorker:
@@ -80,7 +88,7 @@ class SpeechFeedback:
 
     def __init__(self, engine_factory=None, timeout_s: float = DEFAULT_SPEECH_TIMEOUT_S,
                  max_restarts: int = DEFAULT_SPEECH_MAX_RESTARTS):
-        self._engine_factory = engine_factory or pyttsx3.init
+        self._engine_factory = engine_factory or _default_engine
         self._timeout_s = timeout_s
         self._restarts_left = max_restarts
         self._enabled = os.environ.get(NO_VOICE_ENV_VAR) != "1"

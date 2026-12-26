@@ -13,14 +13,16 @@ be re-added to every single loader's namespace by hand, and frequently
 wasn't).
 """
 
+from __future__ import annotations
+
 import json
 import math
 import statistics
 from collections import Counter, deque
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from src import smoothing as smoothing_module
-from src.classifier import FEATURE_COLUMNS, CorrectnessClassifier
 from src.feature_extraction import (
     MIN_VISIBILITY,
     check_confidence,
@@ -31,6 +33,9 @@ from src.feature_extraction import (
 )
 from src.feedback import LANDMARK_LABELS
 from src.statuses import DiscardReason, RuleStatus
+
+if TYPE_CHECKING:
+    from src.classifier import CorrectnessClassifier
 
 MODELS_DIR = Path("models")
 # The only feature_source src/dataset_loader.py's FK positions produce and
@@ -413,6 +418,10 @@ def load_classifier_for_live_use(
     unchanged "no trained model" case -- not an error, just nothing to
     load yet). Returns (classifier, correct_feature_ranges) on success.
     """
+    # Imported here, not at the top: the rules scorer never needs scikit-learn,
+    # so the browser version (web/) can load this module without it.
+    from src.classifier import FEATURE_COLUMNS, CorrectnessClassifier
+
     model_path = models_dir / f"{exercise}.pkl"
     metadata_path = models_dir / f"{exercise}.metadata.json"
     if not model_path.exists():

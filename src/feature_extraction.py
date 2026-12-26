@@ -4,12 +4,17 @@ enum. Output: feature dict, or None if confidence gating fails. Must not
 import pose_estimation or classifier.
 """
 
+from __future__ import annotations
+
 import json
 import math
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import numpy as np
-import pandas as pd
+
+if TYPE_CHECKING:  # annotation only; keeps pandas out of the browser version (web/)
+    import pandas as pd
 
 MIN_VISIBILITY = 0.5
 

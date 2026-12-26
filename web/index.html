@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>cvPhysio phone test</title>
+<style>
+  body { font: 16px/1.4 system-ui, sans-serif; margin: 0 auto; padding: 12px; max-width: 640px; color: #17212b; background: #fff; }
+  h1 { font-size: 20px; margin: 0 0 4px; }
+  #view { position: relative; background: #17212b; border-radius: 8px; overflow: hidden; min-height: 160px; }
+  #view video, #view canvas { display: block; width: 100%; }
+  #view canvas { position: absolute; inset: 0; height: 100%; }
+  #view.mirror video, #view.mirror canvas { transform: scaleX(-1); }
+  button { font: inherit; padding: 12px 16px; margin: 8px 8px 8px 0; border: 0; border-radius: 8px; background: #0b5cad; color: #fff; }
+  button:disabled { background: #6b7785; }
+  #message { font-size: 20px; font-weight: 600; min-height: 56px; margin: 8px 0; }
+  pre { background: #eef2f6; padding: 10px; border-radius: 8px; white-space: pre-wrap; font-size: 13px; }
+</style>
+</head>
+<body>
+<h1>cvPhysio phone test</h1>
+<p>Shoulder abduction only. Stand back until your head, arms and hips are visible, arms down, then raise one arm sideways and lower it. Stop if anything hurts. This is a student prototype, not a medical device. Your video stays on this device.</p>
+<div id="view"><video id="video" playsinline muted></video><canvas id="overlay"></canvas></div>
+<div id="message" role="status">Loading...</div>
+<button id="start" disabled>Start camera</button><button id="stop" disabled>Stop</button><button id="copy">Copy results</button><button id="mode"></button>
+<pre id="stats"></pre>
+<pre id="reps">No reps yet.</pre>
+<script type="module" src="main.js"></script>
+</body>
+</html>
