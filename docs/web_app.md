@@ -105,6 +105,21 @@ Same iPhone and person, a new recording not used to pick the settings.
   25 ms after the last one, and these arrive about every 24.6 ms. *Changed:*
   frames are now paced to 30/s. To be confirmed on the phone.
 
+## Fourth recording (2026-12-26), normal speed, old page version
+
+Meant as the slow-rep test on version 4, but the results say version 3 and the
+reps took 2.2-2.4 s, so the slow-rep test is **still to come**.
+
+- **5 counted, 5 full raises in the trace**; the original detector also gives 5.
+- Version 3 used 30.0 of 39.6 frames/s here, against 18.4 of 40.6 before. Its
+  25 ms limit sits right at this camera's frame spacing, so small timing
+  differences may explain it. This says nothing about version 4's pacing.
+- Rep 2 failed `elbow_straight`. The trace holds only the arm angle, so it can't
+  be checked whether the elbow really bent.
+- *Changed:* the likely cause of the old version is the phone's saved copy of
+  `main.js`; a `?v=` on the page link refreshes only the page. The build now puts
+  a version on every file, and the page and results show it.
+
 ## Known problems
 
 - **Angles differ from the PC version.** On the first rep of one

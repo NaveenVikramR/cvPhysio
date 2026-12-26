@@ -29,7 +29,10 @@ window.testRun = () => run;
 // off -> preview -> countdown -> (position) -> exercise -> done -> countdown ...
 let phase = "off", landmarker, stream = null, target = [0, 0], goAt = 0, lastCount = null, lastHintAt = 0, wasCalibrating = true, warmState = null;
 
-const worker = new Worker("worker.js", { type: "module" });
+const build = new URL(import.meta.url).search; // "?v=<hash>", added by scripts/build_web.py
+const VERSION = `5 (${build.slice(3) || "unbuilt"})`;
+$("version").textContent = `Version ${VERSION}`;
+const worker = new Worker(`worker.js${build}`, { type: "module" });
 let waiting = null;
 worker.onmessage = ({ data }) => {
   const { resolve, reject } = waiting;
@@ -315,7 +318,7 @@ $("copy").onclick = async () => {
   report();
   // Every frame's angle, so a miscount can be replayed through the detector. Numbers only, no video.
   const trace = run.trace.map((a) => a == null ? "-" : Math.round(a)).join(" ");
-  const text = [`cvPhysio web test 4   Reps really done: ${$("actual").value || "not entered"}   Counted: ${run.reps.length}`,
+  const text = [`cvPhysio web test ${VERSION}   Reps really done: ${$("actual").value || "not entered"}   Counted: ${run.reps.length}`,
     $("reps").textContent, $("stats").textContent, `Arm angle, every frame: ${trace}`].join("\n");
   try { await navigator.clipboard.writeText(text); $("copy").textContent = "Copied"; }
   catch { $("copy").textContent = "Copy failed: take a screenshot"; }
@@ -324,7 +327,7 @@ $("copy").onclick = async () => {
 
 try {
   const began = performance.now();
-  const pose = await (await fetch("config/pose.json")).json();
+  const pose = await (await fetch(`config/pose.json${build}`)).json();
   if (pose.landmark_space !== "world") throw new Error("this page supports only world landmarks");
   const [made] = await Promise.all([createLandmarker(pose.pose_model), ask({ type: "init" })]);
   target = (await ask({ type: "target", exercise: EXERCISE })).range;

@@ -1,6 +1,7 @@
 """The browser version (web/): loads without desktop-only packages, gives the
 same results as the engine it wraps, and publishes only listed files."""
 
+import re
 import importlib.util
 import json
 import math
@@ -161,3 +162,21 @@ def test_slow_raises_are_counted(seconds_up):
     raise_ = [5 + 85 * (1 - math.cos(math.pi * i / n)) / 2 for i in range(n + 1)]
     results = _run([5.0] * 30 + (raise_ + raise_[::-1] + [5.0] * 30) * 3)
     assert results[-1]["reps"] == 3
+
+
+def test_build_version_follows_the_content(tmp_path):
+    """A phone kept an old main.js, so its address must change with any file."""
+    from scripts import build_web
+
+    def script_address(out):
+        return re.search(r'src="(main\.js\?v=[0-9a-f]{8})"', (out / "index.html").read_text(encoding="utf-8")).group(1)
+
+    build_web.build(tmp_path / "a")
+    build_web.build(tmp_path / "b")
+    assert script_address(tmp_path / "a") == script_address(tmp_path / "b")
+    (tmp_path / "b" / "index.html").write_text('<script src="main.js"></script>', encoding="utf-8")
+    (tmp_path / "b" / "engine.py").write_text("changed", encoding="utf-8")
+    first = build_web.stamp_version(tmp_path / "b")
+    (tmp_path / "b" / "index.html").write_text('<script src="main.js"></script>', encoding="utf-8")
+    (tmp_path / "b" / "engine.py").write_text("changed again", encoding="utf-8")
+    assert build_web.stamp_version(tmp_path / "b") != first

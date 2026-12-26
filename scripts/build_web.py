@@ -7,6 +7,7 @@ manifests can never end up on the public site.
     python -m http.server 8765 --bind 127.0.0.1 --directory web_dist
 """
 
+import hashlib
 import json
 import shutil
 import sys
@@ -23,6 +24,21 @@ ENGINE_FILES = [
 ]
 
 
+def stamp_version(out: Path) -> str:
+    """Puts a hash of all the files on the script's address. main.js and worker.js pass
+    it on to every file they load, so a phone can't run saved files from an older build
+    (a ?v= on the page's own link refreshes only index.html)."""
+    digest = hashlib.sha256()
+    for path in sorted(p for p in out.rglob("*") if p.is_file()):
+        digest.update(path.relative_to(out).as_posix().encode() + path.read_bytes())
+    version = digest.hexdigest()[:8]
+    page = (out / "index.html").read_text(encoding="utf-8")
+    if page.count('src="main.js"') != 1:
+        raise ValueError("index.html must load main.js exactly once")
+    (out / "index.html").write_text(page.replace('src="main.js"', f'src="main.js?v={version}"'), encoding="utf-8")
+    return version
+
+
 def build(out: Path) -> list[str]:
     if out.exists():
         shutil.rmtree(out)
@@ -33,6 +49,7 @@ def build(out: Path) -> list[str]:
         (out / name).parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(ROOT / name, out / name)
     (out / "files.json").write_text(json.dumps(["engine.py", *ENGINE_FILES]), encoding="utf-8")
+    stamp_version(out)
     # GitHub Pages' Jekyll step would drop src/__init__.py (leading underscore).
     (out / ".nojekyll").write_text("", encoding="utf-8")
     return sorted(p.relative_to(out).as_posix() for p in out.rglob("*") if p.is_file())
