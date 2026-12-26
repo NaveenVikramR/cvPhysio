@@ -6,7 +6,8 @@ static page, so it can be hosted free on GitHub Pages. Approved 2026-12-26.
     phone camera -> MediaPipe for web -> our Python engine (Pyodide) -> screen
 
 - **Same engine.** `web/engine.py` calls `src/` directly, with the same rules
-  and settings as `app.py`'s live loop. It has no thresholds of its own.
+  as `app.py`'s live loop. The rep-detector
+  settings differ (see "Second phone test").
 - **Private.** Video is processed in the browser. The page has no code that
   uploads video or results. The page does download its libraries (Pyodide,
   MediaPipe) and the pose model from public servers.
@@ -61,6 +62,35 @@ Fast enough. But the rep counts were wrong. Three causes were found:
    fixed.** The `fixed` baseline counts both, but F2 step 4 rules that detector
    changes need fresh recordings. *Copy results* now includes the angle of
    every frame, so real phone reps can be replayed under each setting.
+
+## Second phone test (2026-12-26)
+
+Same iPhone, CPU mode, one person. The true rep counts weren't entered; the
+figures below are read from the recorded angle traces, which were replayed
+through the detector (that reproduced the page's counts).
+
+| | Raises completed in the trace | Page's detector | New settings |
+|---|---|---|---|
+| Normal reps | 5 (1 before the rest position was learned) | 5, but all false: it counted the arm going *down* | 4 |
+| Slow reps | 4 | 4 events, all cut off or merged (peaks 63-84 instead of 92-101) | 4, right peaks |
+
+1. **A raised arm was accepted as the rest position.** The user started raising
+   as the countdown ended. All five reps got a meaningless PASS. *Fixed:*
+   `max_rest_deg` 45, and the rest position is now learned during the last 3
+   seconds of the countdown, before the voice says "Go".
+2. **The drifting baseline broke slow reps**, as simulated earlier. *Fixed on
+   the web:* baseline `stable`. `scripts/web_detector_check.py` chose it over
+   `fixed` on the 9 calibration recordings by a rule set beforehand: both have a
+   total count error of 8 (the original detector also has 8), `stable` has
+   fewer discards (44 against 48; the original has 24).
+3. **Only 15.9 frames/s were used.** Frames that arrived during processing were
+   probably being lost. *Changed:* the camera is now listened to continuously,
+   and the results show both delivered and used frames/s. To be confirmed on
+   the phone.
+
+These settings were picked using these traces, so the traces don't prove they
+work. A new recording has to. `app.py` still has the original detector and both
+faults; whether to change it is decided after that.
 
 ## Known problems
 

@@ -83,14 +83,19 @@ class RepDetector:
     extract_rep_features() + classifies exactly once per rep, not per frame.
     """
 
-    def __init__(self, start_frames: int = 1, end_frames: int = 1, baseline: str = "running"):
+    def __init__(self, start_frames: int = 1, end_frames: int = 1, baseline: str = "running",
+                 max_rest_deg: float | None = None):
         """start_frames: consecutive out-of-rest-band frames needed to start
         a rep (1 = the original behaviour); those frames all become part of
         the rep. end_frames: consecutive in-band frames needed to end one.
         baseline: "running" (the original: mean of the last BASELINE_WINDOW
         in-band frames, so a slow movement can drag it along), "stable"
         (updated only when that window is full and its population stdev is
-        <= STABLE_BASELINE_STD_DEG) or "fixed" (the calibration value)."""
+        <= STABLE_BASELINE_STD_DEG) or "fixed" (the calibration value).
+        max_rest_deg: calibration ignores frames above this angle, so an arm
+        held up can't be taken for the rest position (which makes every
+        lowering of the arm count as a rep). None (the original behaviour)
+        accepts any steady angle."""
         if start_frames < 1 or end_frames < 1:
             raise ValueError("start_frames and end_frames must be >= 1")
         if baseline not in BASELINE_MODES:
@@ -98,6 +103,8 @@ class RepDetector:
         self.start_frames = start_frames
         self.end_frames = end_frames
         self.baseline_mode = baseline
+        self.max_rest_deg = max_rest_deg
+        self.above_rest = False  # latest calibration frame was above max_rest_deg
         self.pending = []  # out-of-band frames waiting for start_frames
         self.in_band_streak = 0
         self.state = "CALIBRATING"
@@ -124,6 +131,10 @@ class RepDetector:
             self.calib_attempt_frames += 1
             if not visible:
                 self.calib_fail_counts.update(failed or [])
+                return "none", None
+            self.above_rest = self.max_rest_deg is not None and angle_deg > self.max_rest_deg
+            if self.above_rest:
+                self.calib_window.clear()
                 return "none", None
             self.calib_window.append(angle_deg)
             if len(self.calib_window) < CALIBRATION_FRAMES:
@@ -225,6 +236,8 @@ class RepDetector:
         whichever landmark happens to fail on a given frame. Returns None
         before the stall threshold, or once no longer calibrating.
         """
+        if self.state == "CALIBRATING" and self.above_rest:
+            return "Lower your arm to your side, then hold still."
         if self.state != "CALIBRATING" or self.calib_attempt_frames < CALIBRATION_STALL_FRAMES:
             return None
         if not self.calib_fail_counts:

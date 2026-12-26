@@ -141,3 +141,23 @@ def test_target_range_comes_from_the_config():
     low, high = web_engine.target_range("shoulder_abduction")
     bounds = rules._absolute_bounds(rules.load_config("shoulder_abduction"))["peak_angle"]
     assert (low, high) == bounds
+
+
+def test_raised_arm_is_not_taken_as_rest():
+    """Second phone test: the user started raising before calibration ended, so
+    arm-up became "rest" and each lowering of the arm counted as a rep."""
+    up = [90.0] * 30
+    cycle = [90 - 70 * i / 20 for i in range(21)] + [20.0] * 25 + [20 + 70 * i / 20 for i in range(21)] + up
+    results = _run(up + cycle * 3)
+    assert "Lower your arm" in results[10]["message"]
+    reps = [r["rep"] for r in results if "rep" in r]
+    assert len(reps) == 2  # up-and-down movements after the arm first came down
+    assert all(rep["peak_deg"] > 90 for rep in reps)  # the raised position, not the way down
+
+
+@pytest.mark.parametrize("seconds_up", [1, 2, 3])
+def test_slow_raises_are_counted(seconds_up):
+    n = seconds_up * 30
+    raise_ = [5 + 85 * (1 - math.cos(math.pi * i / n)) / 2 for i in range(n + 1)]
+    results = _run([5.0] * 30 + (raise_ + raise_[::-1] + [5.0] * 30) * 3)
+    assert results[-1]["reps"] == 3
