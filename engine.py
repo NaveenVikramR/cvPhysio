@@ -2,8 +2,8 @@
 
 web/worker.js loads this after copying src/ and config/ into Pyodide's file
 system. It does per frame what app.py's live loop does with the rules scorer:
-Session.process_frame() -> score_rep() -> apply_advisory_rules(). It holds no
-thresholds, angles or rep logic of its own.
+Session.process_frame() -> score_rep() -> apply_advisory_rules(). Its only
+setting of its own is DETECTOR, the rep-detector options used on phones.
 """
 
 import json
@@ -14,6 +14,9 @@ from src.feedback import low_visibility_message, message_for_rules_result
 from src.pipeline import Session, apply_advisory_rules, build_smoother, live_rep_fps
 
 LANDMARK_COUNT = 33
+# Unlike app.py, which keeps the original detector: chosen by scripts/web_detector_check.py
+# after the second phone test. See docs/web_app.md, "Second phone test".
+DETECTOR = {"baseline": "stable", "max_rest_deg": 45.0}
 FALLBACK_FPS = 30.0  # used by live_rep_fps() only if a rep has no measured duration
 
 
@@ -68,7 +71,7 @@ class WebEngine:
         self.smoother = build_smoother()
         self.exercise = exercise
         self.correction = load_angle_correction()
-        self.session = Session(exercise, side=side, correction=self.correction)
+        self.session = Session(exercise, side=side, correction=self.correction, detector=DETECTOR)
         self.session.start()
         self.rep_count = 0
 

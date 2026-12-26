@@ -7,6 +7,7 @@ const POSITION_HINT_EVERY_MS = 6000;
 // The rep detector's limits are in frames and were set at about 30 frames/s, so faster
 // cameras are thinned to that. See docs/web_app.md, "First phone test".
 const MIN_FRAME_GAP_MS = 25;
+const CALIBRATE_BEFORE_GO_S = 3; // learn the rest position during the end of the countdown
 
 const $ = (id) => document.getElementById(id);
 const video = $("video"), overlay = $("overlay"), pen = overlay.getContext("2d");
@@ -17,13 +18,13 @@ const stepFps = Number(query.get("step")) || 0;
 // whole skeleton on the face, with no error, while CPU mode tracked it correctly.
 const mode = query.get("mode") === "GPU" ? "GPU" : "CPU";
 
-const newRun = () => ({ frames: 0, startedAt: performance.now(), finalFps: null, poseMs: [], engineMs: [], roundTripMs: [], reps: [], discards: [], trace: [] });
+const newRun = () => ({ frames: 0, delivered: 0, startedAt: performance.now(), endedAt: null, poseMs: [], engineMs: [], roundTripMs: [], reps: [], discards: [], trace: [] });
 let run = newRun();
 const device = { loadS: null, camera: null };
 window.testRun = () => run;
 
 // off -> preview -> countdown -> (position) -> exercise -> done -> countdown ...
-let phase = "off", landmarker, stream = null, target = [0, 0], goAt = 0, lastCount = null, lastHintAt = 0, wasCalibrating = true;
+let phase = "off", landmarker, stream = null, target = [0, 0], goAt = 0, lastCount = null, lastHintAt = 0, wasCalibrating = true, warmState = null;
 
 const worker = new Worker("worker.js", { type: "module" });
 let waiting = null;
@@ -57,9 +58,10 @@ function setPhase(next) {
 }
 
 function report() {
-  const fps = run.finalFps ?? (run.frames ? run.frames / ((performance.now() - run.startedAt) / 1000) : null);
+  const seconds = ((run.endedAt ?? performance.now()) - run.startedAt) / 1000;
+  const fps = run.frames ? run.frames / seconds : null;
   $("stats").textContent = [
-    `Speed: ${show(fps)} camera frames/s used (at least 15 needed, 30 is ideal)`,
+    `Speed: ${show(fps)} camera frames/s used (at least 15 needed, 30 is ideal), ${show(run.delivered / seconds)} delivered by the camera`,
     `Body tracking: ${show(median(run.poseMs))} ms per frame (${mode} mode)`,
     `Python engine: ${show(median(run.engineMs))} ms per frame (${show(median(run.roundTripMs))} ms with messaging)`,
     `Loading took: ${show(device.loadS)} s   Frames: ${run.frames}   Camera: ${device.camera ?? "-"}`,
@@ -98,40 +100,74 @@ async function createLandmarker(model) {
   });
 }
 
-// Resolves once per NEW camera frame. Polling the screen refresh instead processed
-// some frames twice. The timeout lets the loop notice that the camera was turned off.
-let lastSeen = -1;
+// Gives each NEW camera frame once. Polling the screen refresh instead processed some
+// frames twice. The camera is listened to all the time, so a frame that arrives while the
+// previous one is still being processed is used next instead of being lost, which halved
+// the speed. Returns the frame's arrival time, or null after 2 s without one (this lets
+// the loop notice that the camera was turned off).
+let arrivedAt = null, wake = null, listening = 0;
+function listen() {
+  const id = ++listening;
+  const onFrame = () => {
+    if (id !== listening) return;
+    arrivedAt = performance.now();
+    run.delivered += 1;
+    wake?.();
+    video.requestVideoFrameCallback(onFrame);
+  };
+  if (video.requestVideoFrameCallback) return void video.requestVideoFrameCallback(onFrame);
+  let seen = -1; // older browsers: watch for the video time to change
+  const poll = () => {
+    if (id !== listening) return;
+    if (video.currentTime !== seen) { seen = video.currentTime; arrivedAt = performance.now(); run.delivered += 1; wake?.(); }
+    requestAnimationFrame(poll);
+  };
+  poll();
+}
+
 async function nextFrame() {
   if (stepFps) {
     const seeked = new Promise((resolve) => video.addEventListener("seeked", resolve, { once: true }));
     video.currentTime = (run.frames + 0.5) / stepFps; // middle of the frame, away from its edges
     await seeked;
-    return true;
+    return performance.now();
   }
-  if (video.requestVideoFrameCallback) {
-    return new Promise((resolve) => {
-      const id = video.requestVideoFrameCallback(() => { clearTimeout(timer); resolve(true); });
-      const timer = setTimeout(() => { video.cancelVideoFrameCallback(id); resolve(false); }, 2000);
-    });
+  if (arrivedAt === null) {
+    await new Promise((resolve) => { const timer = setTimeout(resolve, 2000); wake = () => { clearTimeout(timer); resolve(); }; });
+    wake = null;
+  } else {
+    await new Promise((resolve) => setTimeout(resolve, 0)); // let the page repaint and taps through
   }
-  await new Promise(requestAnimationFrame);
-  const fresh = video.currentTime !== lastSeen;
-  lastSeen = video.currentTime;
-  return fresh;
+  const arrived = arrivedAt;
+  arrivedAt = null;
+  return arrived;
 }
 
-async function beginExercise() {
-  await ask({ type: "start", exercise: EXERCISE, side: "auto" });
+const startEngine = () => ask({ type: "start", exercise: EXERCISE, side: "auto" });
+
+// ready: the engine already learned the rest position during the countdown.
+async function beginExercise(ready = false) {
+  if (!ready) await startEngine();
   run = newRun();
-  wasCalibrating = true;
+  wasCalibrating = !ready;
   $("actual").value = "";
   setPhase("exercise");
   $("big").textContent = "0";
-  speak("Hold still, arms down.");
+  speak(ready ? "Go. Raise one arm to shoulder height, then lower it." : "Not yet. Arms down, hold still.");
+}
+
+// Last seconds of the countdown: returns true once the rest position is known. Any
+// movement after that (still walking into place) starts the learning again.
+async function warmUp(values, t) {
+  if (warmState === null) await startEngine();
+  const { result } = await ask({ type: "frame", values, t });
+  warmState = result.state;
+  if (warmState === "MOVING" || result.rep || result.discard) warmState = null;
+  return warmState === "RESTING";
 }
 
 function finish() {
-  run.finalFps = run.frames / ((performance.now() - run.startedAt) / 1000);
+  run.endedAt = performance.now();
   const good = run.reps.filter((r) => r.status === "pass").length;
   setPhase("done");
   say(`Finished: ${run.reps.length} counted, ${good} good. Enter the reps you really did, then press Copy results.`);
@@ -139,19 +175,21 @@ function finish() {
   report();
 }
 
-async function beforeExercise(values, now) {
+async function beforeExercise(values, now, t) {
   const { ok, message } = await ask({ type: "position", values, exercise: EXERCISE });
   if (phase === "preview") return say(ok ? `${message} Press Start exercise.` : message);
   if (phase === "countdown") {
     const left = Math.ceil((goAt - now) / 1000);
+    const ready = left <= CALIBRATE_BEFORE_GO_S && await warmUp(values, t);
+    if (phase !== "countdown") return; // cancelled while the engine was busy
     if (left > 0) {
-      say(ok ? "Get into place, arms down." : message);
+      say(ok ? "Get into place, arms down. Wait for Go." : message);
       $("big").textContent = left;
       if (left !== lastCount && (left <= 5 || left % 5 === 0)) speak(String(left));
       lastCount = left;
       return;
     }
-    if (ok) return beginExercise();
+    if (ok) return beginExercise(ready);
     setPhase("position");
   }
   if (phase === "position") { // countdown over, but not in view yet: wait instead of miscounting
@@ -170,9 +208,9 @@ async function duringExercise(values, t) {
   if (phase !== "exercise") return; // stopped while the engine was busy
   run.trace.push(result.angle_deg);
   const calibrating = result.state === "CALIBRATING";
-  if (wasCalibrating && !calibrating) speak("Raise one arm to shoulder height, then lower it.");
+  if (wasCalibrating && !calibrating) speak("Go. Raise one arm to shoulder height, then lower it.");
   wasCalibrating = calibrating;
-  if (result.discard) run.discards.push({ ...result.discard, t: run.frames / (stepFps || 30) });
+  if (result.discard) run.discards.push({ ...result.discard, t: (performance.now() - run.startedAt) / 1000 });
   if (result.angle_deg != null) $("needle").style.left = `${Math.min(100, result.angle_deg / 1.8)}%`;
   if (result.rep) {
     run.reps.push(result.rep);
@@ -193,21 +231,22 @@ async function loop() {
   let lastStamp = 0, lastUsed = -Infinity;
   while (phase !== "off" && id === loopId) {
     if (clip && (stepFps ? (run.frames + 0.5) / stepFps >= video.duration : video.ended)) return finish();
-    const fresh = await nextFrame();
+    const arrived = await nextFrame();
     const now = performance.now();
     if (phase === "off" || id !== loopId) break;
-    if (!fresh || video.readyState < 2 || (!stepFps && now - lastUsed < MIN_FRAME_GAP_MS)) continue;
-    lastUsed = now;
+    if (arrived === null || video.readyState < 2 || (!stepFps && arrived - lastUsed < MIN_FRAME_GAP_MS)) continue;
+    lastUsed = arrived;
     lastStamp = stepFps ? lastStamp + 33 : Math.max(lastStamp + 1, Math.round(now)); // must increase
     const pose = landmarker.detectForVideo(video, lastStamp);
     if (phase === "exercise") run.poseMs.push(performance.now() - now);
     draw(pose.landmarks[0]);
     const world = pose.worldLandmarks[0];
     const values = world ? Float64Array.from(world.flatMap((p) => [p.x, p.y, p.z, p.visibility])) : null;
+    const t = stepFps ? run.frames / stepFps : clip ? video.currentTime : arrived / 1000;
     if (phase === "exercise") {
-      await duringExercise(values, stepFps ? run.frames / stepFps : clip ? video.currentTime : now / 1000);
+      await duringExercise(values, t);
     } else if (phase !== "done") {
-      await beforeExercise(values, now);
+      await beforeExercise(values, now, t);
     }
   }
 }
@@ -222,7 +261,7 @@ async function cameraOn() {
   }
   $("view").classList.toggle("mirror", !clip);
   await video.play();
-  if (stepFps) video.pause();
+  if (stepFps) video.pause(); else listen();
   device.camera = `${video.videoWidth}x${video.videoHeight}`;
   $("guide").open = false;
   navigator.wakeLock?.request("screen").catch(() => {}); // keep the phone awake; optional
@@ -254,6 +293,7 @@ $("main").onclick = () => {
   goAt = performance.now() + delay * 1000;
   lastCount = null;
   lastHintAt = 0;
+  warmState = null;
   setPhase("countdown");
   $("big").textContent = delay;
   speak("Get into place.");
@@ -265,7 +305,7 @@ $("copy").onclick = async () => {
   report();
   // Every frame's angle, so a miscount can be replayed through the detector. Numbers only, no video.
   const trace = run.trace.map((a) => a == null ? "-" : Math.round(a)).join(" ");
-  const text = [`Reps really done: ${$("actual").value || "not entered"}   Counted: ${run.reps.length}`,
+  const text = [`cvPhysio web test 3   Reps really done: ${$("actual").value || "not entered"}   Counted: ${run.reps.length}`,
     $("reps").textContent, $("stats").textContent, `Arm angle, every frame: ${trace}`].join("\n");
   try { await navigator.clipboard.writeText(text); $("copy").textContent = "Copied"; }
   catch { $("copy").textContent = "Copy failed: take a screenshot"; }
