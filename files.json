@@ -1,0 +1,1 @@
+["engine.py", "src/__init__.py", "src/feature_extraction.py", "src/feedback.py", "src/pipeline.py", "src/rules.py", "src/smoothing.py", "src/statuses.py", "config/angle_correction.json", "config/pose.json", "config/smoothing.json", "config/exercises/shoulder_abduction.json"]
