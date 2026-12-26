@@ -16,7 +16,7 @@ static page, so it can be hosted free on GitHub Pages. Approved 2026-12-26.
 
 | Step | Status |
 |---|---|
-| 1. Speed test page | built and checked on the PC; **phone test still to do** |
+| 1. Speed test page | done: 44 frames/s on an iPhone in CPU mode (2026-12-26) |
 | 2. Accuracy check against the PC version | not started |
 | 3. The real app screens | not started |
 | 4. Publish and test on several devices | not started |
@@ -30,7 +30,7 @@ static page, so it can be hosted free on GitHub Pages. Approved 2026-12-26.
 Then open <http://localhost:8765>. A phone can't use this address, because
 browsers allow the camera only on `https://` pages (or on localhost).
 
-For testing with a clip instead of the camera, put it in `web_dist/_local/`
+For testing with a clip instead of the camera (no countdown), put it in `web_dist/_local/`
 (cleared by every build) and open `/?video=_local/clip.mp4`. Add `&step=30` to
 go through it frame by frame, so the result doesn't depend on speed.
 
@@ -39,6 +39,28 @@ go through it frame by frame, so the result doesn't depend on speed.
 At least **15 frames/s** on the phone. The rep detector ignores movements
 shorter than 15 frames, and the rules accept reps from 1 second up, so a slower
 phone could miss a valid quick rep.
+
+## First phone test (2026-12-26)
+
+iPhone, Safari, CPU mode: 44.2 loop frames/s, 21 ms body tracking per frame.
+Fast enough. But the rep counts were wrong. Three causes were found:
+
+1. **Scoring started as soon as the camera did**, so walking into place was
+   scored. On calibration clip `PM_000`, starting before the labelled span gave
+   10 reps; starting at it gave the correct 5. *Fixed:* countdown, a check that
+   an arm is in view, and an automatic stop after the chosen number of reps.
+2. **Frames could be processed more than once.** The page looped on screen
+   refreshes, not on camera frames, while `RepDetector`'s limits are counted in
+   frames. `scripts/web_frame_rate_check.py` replays 9 calibration recordings
+   with repeated frames: total count error 8 at 30/s, 14 at 44.2/s, 21 at 60/s.
+   *Fixed:* each camera frame is used once, and faster cameras are thinned (a
+   60/s camera to 30/s).
+3. **Slow raises are missed**, on the PC app too. The `running` baseline
+   follows a slowly rising arm, so the rep never starts. In a simulated smooth
+   raise to 90° at 30 frames/s, 2 s up is counted and 3 s up is not. **Not
+   fixed.** The `fixed` baseline counts both, but F2 step 4 rules that detector
+   changes need fresh recordings. *Copy results* now includes the angle of
+   every frame, so real phone reps can be replayed under each setting.
 
 ## Known problems
 

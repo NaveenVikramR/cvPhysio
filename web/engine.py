@@ -9,12 +9,54 @@ thresholds, angles or rep logic of its own.
 import json
 
 from src import rules
-from src.feature_extraction import EXERCISES, load_angle_correction
+from src.feature_extraction import EXERCISES, LEFT, RIGHT, check_confidence, extract_features, load_angle_correction
 from src.feedback import low_visibility_message, message_for_rules_result
 from src.pipeline import Session, apply_advisory_rules, build_smoother, live_rep_fps
 
 LANDMARK_COUNT = 33
 FALLBACK_FPS = 30.0  # used by live_rep_fps() only if a rep has no measured duration
+
+
+def unpack(values) -> list[tuple] | None:
+    if values is None:
+        return None
+    if len(values) != LANDMARK_COUNT * 4:
+        raise ValueError(f"expected {LANDMARK_COUNT * 4} values, got {len(values)}")
+    return [tuple(values[i:i + 4]) for i in range(0, len(values), 4)]
+
+
+def position(values, exercise: str) -> dict:
+    """Before the exercise starts: is at least one whole arm in view? Uses the
+    same visibility gate as scoring, and never touches a session."""
+    landmarks = unpack(values)
+    if landmarks is None:
+        return {"ok": False, "message": "I can't see you. Step into view."}
+    checks = [check_confidence(landmarks, side, exercise, rules.required_joint_roles()) for side in (RIGHT, LEFT)]
+    if any(ok for ok, _ in checks):
+        return {"ok": True, "message": "I can see you."}
+    return {"ok": False, "message": low_visibility_message(min((failed for _, failed in checks), key=len))}
+
+
+def target_range(exercise: str) -> list[float]:
+    config = rules.load_config(exercise)
+    target, tolerance = config["target_peak_deg"]["value"], config["tolerance_deg"]["value"]
+    return [target - tolerance, target + tolerance]
+
+
+def spoken_result(result: dict, config: dict) -> str:
+    """One short cue per rep. The config's peak_angle cue only says to raise the
+    arm, which is wrong for a rep that went too high, so that case is told apart."""
+    if result["status"] == "pass":
+        return "Good."
+    if result["status"] == "insufficient_data":
+        return config["cues"]["insufficient_data"]
+    rule = result["failed_rules"][0]
+    if rule == "peak_angle":
+        measured = result["rules"]["peak_angle"]
+        if measured["measured"] > measured["allowed"][1]:
+            return "Too high. Stop at shoulder height."
+        return "A little higher, to shoulder height."
+    return config["cues"][rule]
 
 
 class WebEngine:
@@ -24,23 +66,21 @@ class WebEngine:
         self.config = rules.load_config(exercise)
         self.required_roles = rules.required_joint_roles()
         self.smoother = build_smoother()
-        self.session = Session(exercise, side=side, correction=load_angle_correction())
+        self.exercise = exercise
+        self.correction = load_angle_correction()
+        self.session = Session(exercise, side=side, correction=self.correction)
         self.session.start()
         self.rep_count = 0
 
     def process(self, values, t: float) -> dict:
         """values: 33 x (x, y, z, visibility) flattened, or None if no person
         was found. t: seconds, increasing."""
-        landmarks = None
-        if values is not None:
-            if len(values) != LANDMARK_COUNT * 4:
-                raise ValueError(f"expected {LANDMARK_COUNT * 4} values, got {len(values)}")
-            landmarks = [tuple(values[i:i + 4]) for i in range(0, len(values), 4)]
+        landmarks = unpack(values)
         event, payload, visible, failed = self.session.process_frame(
             landmarks, self.smoother, t, self.required_roles)
 
         out = {"event": event, "state": self.session.detector.state, "reps": self.rep_count,
-               "side": self.session.locked_side}
+               "side": self.session.locked_side, "angle_deg": self._angle(landmarks)}
         if event == "rep_complete":
             self.rep_count += 1
             out["reps"] = self.rep_count
@@ -50,13 +90,19 @@ class WebEngine:
         out["message"] = self._message(landmarks, visible, failed)
         return out
 
+    def _angle(self, landmarks) -> float | None:
+        """The angle to show live. Before the arm is locked, the more raised one."""
+        sides = [self.session.locked_side] if self.session.locked_side else ["RIGHT", "LEFT"]
+        found = [extract_features(landmarks, self.exercise, side, self.correction) for side in sides]
+        return max((f["angle_deg"] for f in found if f), default=None)
+
     def _score(self, payload: dict) -> dict:
         rep = {key: payload[key] for key in
                ("angle_deg", "elbow_angle_deg", "trunk_lean_deg", "valid_fraction", "frame_t")}
         fps = live_rep_fps(payload, FALLBACK_FPS)
         result = apply_advisory_rules(rules.score_rep(rep, self.config, fps), self.config)
         return {"number": self.rep_count, "status": result["status"], "failed_rules": result["failed_rules"],
-                "message": message_for_rules_result(result), "peak_deg": max(rep["angle_deg"]),
+                "message": message_for_rules_result(result), "say": spoken_result(result, self.config), "peak_deg": max(rep["angle_deg"]),
                 "duration_s": payload["duration_s"], "frames": len(rep["angle_deg"])}
 
     def _message(self, landmarks, visible: bool, failed: list[int]) -> str:
@@ -77,6 +123,10 @@ _engine = None
 def start(exercise: str, side: str) -> None:
     global _engine
     _engine = WebEngine(exercise, side)
+
+
+def position_json(values, exercise: str) -> str:
+    return json.dumps(position(values, exercise))
 
 
 def process_json(values, t: float) -> str:

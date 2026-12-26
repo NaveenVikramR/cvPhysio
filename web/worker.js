@@ -2,7 +2,7 @@
 // A module worker: this Pyodide version fails to load through importScripts().
 import { loadPyodide } from "https://cdn.jsdelivr.net/pyodide/v314.0.8/full/pyodide.mjs";
 
-let pyodide, processJson;
+let pyodide, processJson, positionJson;
 
 async function init() {
   pyodide = await loadPyodide();
@@ -18,6 +18,8 @@ async function init() {
   pyodide.runPython("import sys; sys.path.insert(0, '.'); import engine");
   processJson = pyodide.runPython(
     "lambda v, t: engine.process_json(None if v is None else v.to_py().tolist(), t)");
+  positionJson = pyodide.runPython(
+    "lambda v, exercise: engine.position_json(None if v is None else v.to_py().tolist(), exercise)");
 }
 
 self.onmessage = async ({ data }) => {
@@ -28,6 +30,12 @@ self.onmessage = async ({ data }) => {
     } else if (data.type === "start") {
       pyodide.globals.get("engine").start(data.exercise, data.side);
       postMessage({ type: "started" });
+    } else if (data.type === "target") {
+      const range = pyodide.globals.get("engine").target_range(data.exercise);
+      postMessage({ type: "target", range: range.toJs() });
+      range.destroy();
+    } else if (data.type === "position") {
+      postMessage({ type: "position", ...JSON.parse(positionJson(data.values ?? undefined, data.exercise)) });
     } else if (data.type === "frame") {
       const began = performance.now();
       // null would reach Python as JsNull, not None, so send undefined instead.

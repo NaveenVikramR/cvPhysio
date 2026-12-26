@@ -37,8 +37,8 @@ def _frame(angle_deg, visibility=1.0):
     return [v for p in points for v in p]
 
 
-def _rep_angles(peak):
-    half = [5 + (peak - 5) * i / 30 for i in range(31)]
+def _rep_angles(peak, frames_up=30):
+    half = [5 + (peak - 5) * i / frames_up for i in range(frames_up + 1)]
     return [5.0] * 30 + half + half[::-1] + [5.0] * 10
 
 
@@ -112,3 +112,32 @@ def test_build_publishes_only_listed_files(tmp_path):
     built = set(build_web.build(site))
     assert built == {*build_web.PAGE_FILES, *build_web.ENGINE_FILES, "engine.py", "files.json", ".nojekyll"}
     assert set(json.loads((site / "files.json").read_text())) == {"engine.py", *build_web.ENGINE_FILES}
+
+
+def test_position_check_needs_one_whole_arm_in_view():
+    assert web_engine.position(None, "shoulder_abduction")["ok"] is False
+    assert web_engine.position(_frame(5), "shoulder_abduction")["ok"] is True
+    assert web_engine.position(_frame(5, visibility=0.4), "shoulder_abduction")["ok"] is False
+    one_arm = _frame(5)
+    one_arm[13 * 4 + 3] = 0.1  # left elbow hidden, right arm still whole
+    assert web_engine.position(one_arm, "shoulder_abduction")["ok"] is True
+
+
+def test_live_angle_follows_the_raised_arm():
+    results = _run(_rep_angles(90))
+    assert max(r["angle_deg"] for r in results) == pytest.approx(94.82, abs=0.1)  # 90 + the 4.82 correction
+    assert web_engine.WebEngine("shoulder_abduction").process(None, 0.0)["angle_deg"] is None
+
+
+@pytest.mark.parametrize("peak, frames_up, phrase",
+                         [(50, 15, "higher"), (150, 30, "Too high"), (88, 30, "Good")])
+def test_spoken_cue_matches_the_direction_of_the_error(peak, frames_up, phrase):
+    rep = next(r["rep"] for r in _run(_rep_angles(peak, frames_up)) if "rep" in r)
+    assert phrase in rep["say"]
+
+
+def test_target_range_comes_from_the_config():
+    from src import rules
+    low, high = web_engine.target_range("shoulder_abduction")
+    bounds = rules._absolute_bounds(rules.load_config("shoulder_abduction"))["peak_angle"]
+    assert (low, high) == bounds
