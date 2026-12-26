@@ -8,8 +8,9 @@ static page, so it can be hosted free on GitHub Pages. Approved 2026-12-26.
 - **Same engine.** `web/engine.py` calls `src/` directly, with the same rules
   as `app.py`'s live loop. The rep-detector
   settings differ (see "Second phone test").
-- **Private.** Video is processed in the browser. The page has no code that
-  uploads video or results. The page does download its libraries (Pyodide,
+- **Private.** Video is processed in the browser and never sent. Only the
+  numbered tests can be sent, when the tester agrees and presses Send: body
+  points and results, no video (see [web_tests.md](web_tests.md)). The page does download its libraries (Pyodide,
   MediaPipe) and the pose model from public servers.
 - **Only listed files are published.** See the lists in `scripts/build_web.py`.
 
@@ -21,7 +22,7 @@ static page, so it can be hosted free on GitHub Pages. Approved 2026-12-26.
 | 2. Accuracy check against the PC version | not started |
 | 3. The real app screens | not started |
 | 4. Publish and test on several devices | not started |
-| 5. Friends' testing | not started |
+| 5. Friends' testing | page, collector and evaluator built (2026-12-26); Google Sheet not set up yet |
 
 ## Run it on this PC
 

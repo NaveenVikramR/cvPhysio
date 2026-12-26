@@ -38,7 +38,7 @@
   <li>Press Start exercise. Get into place, <b>arms down</b>, and stand still for the last 3 seconds.</li>
   <li>Wait for "Go". Then raise one straight arm out to the side to <b>shoulder height</b> (the green zone) and lower it slowly, about 2 to 4 seconds in all.</li>
 </ol>
-Stop if anything hurts. This is a student prototype, not a medical device. Your video stays on this device.
+Stop if anything hurts. This is a student prototype, not a medical device. Your video never leaves this device.
 </details>
 <div id="view">
   <video id="video" playsinline muted></video><canvas id="overlay"></canvas>
@@ -46,6 +46,7 @@ Stop if anything hurts. This is a student prototype, not a medical device. Your 
   <div id="gauge" hidden><div id="zone"></div><div id="needle"></div></div>
 </div>
 <div id="message" role="status">Loading...</div>
+<label>What to do <select id="test"><option value="">Practice (nothing is sent)</option></select></label>
 <button id="main" disabled>Start camera</button>
 <div>
   <label>Countdown <select id="delay"><option value="5">5 s</option><option value="10">10 s</option><option value="15">15 s</option></select></label>
@@ -55,6 +56,12 @@ Stop if anything hurts. This is a student prototype, not a medical device. Your 
 <button id="off" disabled>Turn camera off</button><button id="mode"></button>
 <h2 style="font-size:17px">Results</h2>
 <label>Reps I really did <input type="number" id="actual" min="0" max="99" inputmode="numeric"></label><button id="copy">Copy results</button>
+<div id="sending" hidden>
+  <label>Your code <input id="code" size="4" maxlength="3" placeholder="P01" autocapitalize="characters" autocomplete="off"></label>
+  <label><input type="checkbox" id="problem"> Something went wrong, or I didn't do it as asked</label>
+  <label><input type="checkbox" id="consent"> I'm a healthy adult and I agree to send this test: the positions of my shoulders, elbows, wrists and hips, my results, my code and my phone's browser type. <b>No video, photo or name is sent.</b> The team uses it to improve and evaluate this student project, and will delete it if I ask.</label>
+  <button id="send">Send results</button>
+</div>
 <pre id="reps">No reps yet.</pre>
 <pre id="stats"></pre>
 <p id="version"></p>

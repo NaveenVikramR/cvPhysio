@@ -14,7 +14,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-PAGE_FILES = ["index.html", "main.js", "worker.js"]
+PAGE_FILES = ["index.html", "main.js", "worker.js", "tests.json", "collector.json"]
 # Copied into the browser's Python file system, at the same relative paths.
 ENGINE_FILES = [
     "src/__init__.py", "src/feature_extraction.py", "src/feedback.py", "src/pipeline.py",
