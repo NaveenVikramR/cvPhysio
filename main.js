@@ -12,6 +12,13 @@ const FRAME_INTERVAL_MS = 1000 / 30;
 const EARLY_OK_MS = 4; // frames arrive a little unevenly
 const CALIBRATE_BEFORE_GO_S = 3; // learn the rest position during the end of the countdown
 
+// Guided tests (tests.json): the voice paces every rep, so the evaluator knows when each
+// one should happen, and the page's own count stays hidden until the tester gives theirs.
+const TEST_COUNTDOWN_S = 10; // time to hear the instruction
+const LEAD_S = 1.5; // from "Go" to the first "Up"
+const TAIL_S = 2; // extra time at the end, so a late last rep isn't cut off
+const SENT_POINTS = [11, 12, 13, 14, 15, 16, 23, 24]; // shoulders, elbows, wrists, hips
+
 const $ = (id) => document.getElementById(id);
 const video = $("video"), overlay = $("overlay"), pen = overlay.getContext("2d");
 const query = new URLSearchParams(location.search);
@@ -21,16 +28,20 @@ const stepFps = Number(query.get("step")) || 0;
 // whole skeleton on the face, with no error, while CPU mode tracked it correctly.
 const mode = query.get("mode") === "GPU" ? "GPU" : "CPU";
 
-const newRun = () => ({ frames: 0, delivered: 0, startedAt: performance.now(), endedAt: null, poseMs: [], engineMs: [], roundTripMs: [], reps: [], discards: [], trace: [] });
+const newRun = () => ({ frames: 0, delivered: 0, startedAt: performance.now(), endedAt: null, poseMs: [], engineMs: [], roundTripMs: [], reps: [], discards: [], trace: [],
+  id: crypto.randomUUID(), testId: null, recording: [], goT: null, cues: [], revealed: false, sent: false });
 let run = newRun();
 const device = { loadS: null, camera: null };
 window.testRun = () => run;
 
 // off -> preview -> countdown -> (position) -> exercise -> done -> countdown ...
 let phase = "off", landmarker, stream = null, target = [0, 0], goAt = 0, lastCount = null, lastHintAt = 0, wasCalibrating = true, warmState = null;
+let tests = {}, collector = { url: "" };
+let recording = []; // every frame the engine got since its last start: replaying it gives the same result
+const teamKey = new URLSearchParams(location.hash.slice(1)).get("team");
 
 const build = new URL(import.meta.url).search; // "?v=<hash>", added by scripts/build_web.py
-const VERSION = `5 (${build.slice(3) || "unbuilt"})`;
+const VERSION = `6 (${build.slice(3) || "unbuilt"})`;
 $("version").textContent = `Version ${VERSION}`;
 const worker = new Worker(`worker.js${build}`, { type: "module" });
 let waiting = null;
@@ -60,7 +71,8 @@ function setPhase(next) {
   $("main").disabled = !landmarker;
   $("off").disabled = next === "off";
   $("big").hidden = !["countdown", "exercise", "done"].includes(next);
-  $("gauge").hidden = next !== "exercise";
+  $("gauge").hidden = next !== "exercise" || run.testId !== null; // no target to aim at in a test
+  $("test").disabled = ["countdown", "position", "exercise"].includes(next);
 }
 
 function report() {
@@ -73,6 +85,7 @@ function report() {
     `Loading took: ${show(device.loadS)} s   Frames: ${run.frames}   Camera: ${device.camera ?? "-"}`,
     `Browser: ${navigator.userAgent}`,
   ].join("\n");
+  if (run.testId && !run.revealed) return void ($("reps").textContent = "Hidden until you enter how many reps you did and send or copy them.");
   $("reps").textContent = [
     ...run.reps.map((r) => `Rep ${r.number}: ${r.status.toUpperCase()}  peak ${r.peak_deg.toFixed(1)} deg, ${r.duration_s.toFixed(1)} s, ${r.frames} frames  ${r.message}`),
     ...run.discards.map((d) => `Not counted at ${d.t.toFixed(1)} s (${d.reason_code}): ${d.message}`),
@@ -149,24 +162,35 @@ async function nextFrame() {
   return arrived;
 }
 
-const startEngine = () => ask({ type: "start", exercise: EXERCISE, side: "auto" });
+const startEngine = () => { recording = []; return ask({ type: "start", exercise: EXERCISE, side: "auto" }); };
+function feed(values, t) {
+  if ($("test").value) recording.push([t, values]);
+  return ask({ type: "frame", values, t });
+}
 
 // ready: the engine already learned the rest position during the countdown.
-async function beginExercise(ready = false) {
+async function beginExercise(ready = false, t = null) {
   if (!ready) await startEngine();
   run = newRun();
+  run.testId = $("test").value || null;
+  run.recording = recording;
+  if (ready) run.goT = t;
   wasCalibrating = !ready;
+  $("actual").disabled = false;
+  $("problem").checked = false;
   $("actual").value = "";
   setPhase("exercise");
-  $("big").textContent = "0";
-  speak(ready ? "Go. Raise one arm to shoulder height, then lower it." : "Not yet. Arms down, hold still.");
+  $("big").textContent = run.testId ? "WAIT" : "0";
+  speak(ready ? goCue() : "Not yet. Arms down, hold still.");
 }
+
+const goCue = () => run.testId ? "Go." : "Go. Raise one arm to shoulder height, then lower it.";
 
 // Last seconds of the countdown: returns true once the rest position is known. Any
 // movement after that (still walking into place) starts the learning again.
 async function warmUp(values, t) {
   if (warmState === null) await startEngine();
-  const { result } = await ask({ type: "frame", values, t });
+  const { result } = await feed(values, t);
   warmState = result.state;
   if (warmState === "MOVING" || result.rep || result.discard) warmState = null;
   return warmState === "RESTING";
@@ -176,9 +200,34 @@ function finish() {
   run.endedAt = performance.now();
   const good = run.reps.filter((r) => r.status === "pass").length;
   setPhase("done");
+  if (run.testId) {
+    $("big").textContent = "\u2713";
+    say(`Finished. Type how many reps you really did, then press ${collector.url ? "Send" : "Copy"} results.`);
+    speak("Finished. Thank you.");
+    return report();
+  }
   say(`Finished: ${run.reps.length} counted, ${good} good. Enter the reps you really did, then press Copy results.`);
   speak(`Finished. ${run.reps.length} counted, ${good} good.`);
   report();
+}
+
+// Tells the tester when to move. Never says how the app counted or scored a rep.
+function paceTest(result, t) {
+  const test = tests[run.testId];
+  if (run.goT === null) return say(result.message);
+  const elapsed = t - run.goT - LEAD_S;
+  if (elapsed < 0) { $("big").textContent = "READY"; return say(test.instruction); }
+  const cycle = test.up_s + test.down_s + test.rest_s;
+  if (elapsed >= test.reps * cycle + TAIL_S) return finish();
+  const rep = Math.min(test.reps, Math.floor(elapsed / cycle) + 1), within = elapsed - (rep - 1) * cycle;
+  const cue = within < test.up_s ? "up" : within < test.up_s + test.down_s ? "down" : "rest";
+  const last = run.cues.at(-1);
+  if (last?.cue !== cue || last.rep !== rep) {
+    run.cues.push({ t, cue, rep });
+    $("big").textContent = cue.toUpperCase();
+    if (cue !== "rest") speak(cue);
+  }
+  say(result.angle_deg == null ? result.message : `${test.instruction} (${rep} of ${test.reps})`);
 }
 
 async function beforeExercise(values, now, t) {
@@ -189,13 +238,14 @@ async function beforeExercise(values, now, t) {
     const ready = left <= CALIBRATE_BEFORE_GO_S && await warmUp(values, t);
     if (phase !== "countdown") return; // cancelled while the engine was busy
     if (left > 0) {
-      say(ok ? "Get into place, arms down. Wait for Go." : message);
+      const test = tests[$("test").value];
+      say(ok ? `${test ? `${test.instruction} ` : ""}Get into place, arms down. Wait for Go.` : message);
       $("big").textContent = left;
-      if (left !== lastCount && (left <= 5 || left % 5 === 0)) speak(String(left));
+      if (left !== lastCount && (left <= 3 || (!test && (left <= 5 || left % 5 === 0)))) speak(String(left));
       lastCount = left;
       return;
     }
-    if (ok) return beginExercise(ready);
+    if (ok) return beginExercise(ready, t);
     setPhase("position");
   }
   if (phase === "position") { // countdown over, but not in view yet: wait instead of miscounting
@@ -207,16 +257,21 @@ async function beforeExercise(values, now, t) {
 
 async function duringExercise(values, t) {
   const asked = performance.now();
-  const { result, engineMs } = await ask({ type: "frame", values, t });
+  const { result, engineMs } = await feed(values, t);
   run.engineMs.push(engineMs);
   run.roundTripMs.push(performance.now() - asked);
   run.frames += 1;
   if (phase !== "exercise") return; // stopped while the engine was busy
   run.trace.push(result.angle_deg);
   const calibrating = result.state === "CALIBRATING";
-  if (wasCalibrating && !calibrating) speak("Go. Raise one arm to shoulder height, then lower it.");
+  if (wasCalibrating && !calibrating) { run.goT = t; speak(goCue()); }
   wasCalibrating = calibrating;
   if (result.discard) run.discards.push({ ...result.discard, t: (performance.now() - run.startedAt) / 1000 });
+  if (run.testId) {
+    if (result.rep) run.reps.push({ ...result.rep, t });
+    if (run.frames % 15 === 0) report();
+    return paceTest(result, t);
+  }
   if (result.angle_deg != null) $("needle").style.left = `${Math.min(100, result.angle_deg / 1.8)}%`;
   if (result.rep) {
     run.reps.push(result.rep);
@@ -294,31 +349,91 @@ $("main").onclick = () => {
   if (phase === "off") return void cameraOn().catch(fail);
   if (phase === "exercise") return finish();
   if (phase === "countdown" || phase === "position") return setPhase("preview");
-  // Speaking inside the tap also unlocks voice on iPhones.
-  const delay = Number($("delay").value);
+  if (phase === "done" && run.testId && !run.sent && !run.revealed && !run.warned) {
+    run.warned = true;
+    return say("The last test isn't sent yet. Send it first, or press Start again to drop it.");
+  }
+  const test = tests[$("test").value];
+  const delay = Math.max(Number($("delay").value), test ? TEST_COUNTDOWN_S : 0);
   goAt = performance.now() + delay * 1000;
   lastCount = null;
   lastHintAt = 0;
   warmState = null;
   setPhase("countdown");
   $("big").textContent = delay;
-  speak("Get into place.");
+  // Speaking inside the tap also unlocks voice on iPhones.
+  speak(`Get into place. ${test?.instruction ?? ""}`);
 };
 $("off").onclick = cameraOff;
 $("mode").textContent = `Switch to ${mode === "CPU" ? "GPU" : "CPU"} mode`;
 $("mode").onclick = () => { query.set("mode", mode === "CPU" ? "GPU" : "CPU"); location.search = query; };
+
+const actualReps = () => /^\d{1,2}$/.test($("actual").value) ? Number($("actual").value) : null;
+function reveal() {
+  run.revealed = true;
+  $("actual").disabled = true; // can't be changed after seeing the app's count
+  report();
+}
+
+function payload() {
+  const start = run.recording[0][0], since = (t) => Number((t - start).toFixed(3));
+  const seconds = (run.endedAt - run.startedAt) / 1000;
+  return {
+    schema: 1, id: run.id, participant: $("code").value.trim().toUpperCase(), test: run.testId, exercise: EXERCISE,
+    version: VERSION, actual_reps: actualReps(), problem: $("problem").checked, consent: $("consent").checked,
+    device: { browser: navigator.userAgent, mode, camera: device.camera, load_s: device.loadS, pose_ms: median(run.poseMs),
+      fps: run.frames / seconds, delivered_fps: run.delivered / seconds },
+    go_t: run.goT === null ? null : since(run.goT),
+    cues: run.cues.map((c) => ({ ...c, t: since(c.t) })),
+    // Milliseconds, then x, y, z in 0.1 mm and visibility in % for each of SENT_POINTS.
+    frames: {
+      t: run.recording.map(([t]) => Math.round((t - start) * 1000)),
+      points: run.recording.map(([, v]) => v && SENT_POINTS.flatMap((i) =>
+        [v[i * 4], v[i * 4 + 1], v[i * 4 + 2]].map((x) => Math.round(x * 10000)).concat(Math.round(v[i * 4 + 3] * 100)))),
+    },
+    live: { reps: run.reps.map((r) => ({ t: since(r.t), status: r.status, failed_rules: r.failed_rules, peak_deg: r.peak_deg })), discards: run.discards.length },
+  };
+}
+
+$("send").onclick = async () => {
+  if (phase !== "done" || !run.testId || run.sent) return say(run.sent ? "Already sent. Thank you." : "Finish one of the numbered tests first.");
+  if (!run.cues.length) return say("This test stopped before the first rep. Please do it again.");
+  if (actualReps() === null) { $("actual").focus(); return say("Type how many reps you really did."); }
+  if (!/^P\d\d$/i.test($("code").value.trim())) { $("code").focus(); return say("Type the code the team gave you, for example P01."); }
+  if (!$("consent").checked) return say("Please read and tick the agreement first. Without it nothing is sent.");
+  if (!teamKey) return say("This link can't send results. Open the full link your team sent you.");
+  const sending = run;
+  $("send").disabled = $("main").disabled = true;
+  say("Sending...");
+  try {
+    // A plain-text body needs no CORS preflight, which Apps Script can't answer.
+    const response = await fetch(collector.url, { method: "POST", body: JSON.stringify({ ...payload(), key: teamKey }) });
+    const answer = await response.json();
+    if (!answer.ok) throw new Error(answer.error);
+    sending.sent = true;
+    reveal();
+    try { localStorage.setItem("code", $("code").value.trim().toUpperCase()); } catch { /* private browsing */ }
+    const ids = Object.keys(tests), next = ids[ids.indexOf(run.testId) + 1];
+    if (next) $("test").value = next;
+    say(next ? `Sent, thank you. Next: ${tests[next].label}. Press Start again.` : "Sent. That was the last test. Thank you!");
+  } catch (error) {
+    say(`Not sent (${error.message}). Your test is still here: press Send again.`);
+  }
+  $("send").disabled = $("main").disabled = false;
+};
+
 let askedForActual = false;
 $("copy").onclick = async () => {
-  if (!$("actual").value && !askedForActual) { // ask once; a second press copies anyway
+  if (actualReps() === null && (run.testId || !askedForActual)) { // ask once; a second press copies anyway
     askedForActual = true;
     say("First type how many reps you really did, then press Copy results again.");
     return $("actual").focus();
   }
   askedForActual = false;
-  report();
+  if (run.testId) reveal(); else report();
   // Every frame's angle, so a miscount can be replayed through the detector. Numbers only, no video.
   const trace = run.trace.map((a) => a == null ? "-" : Math.round(a)).join(" ");
-  const text = [`cvPhysio web test ${VERSION}   Reps really done: ${$("actual").value || "not entered"}   Counted: ${run.reps.length}`,
+  const text = [`cvPhysio web test ${VERSION}   ${run.testId ?? "practice"}   Reps really done: ${$("actual").value || "not entered"}   Counted: ${run.reps.length}`,
     $("reps").textContent, $("stats").textContent, `Arm angle, every frame: ${trace}`].join("\n");
   try { await navigator.clipboard.writeText(text); $("copy").textContent = "Copied"; }
   catch { $("copy").textContent = "Copy failed: take a screenshot"; }
@@ -328,6 +443,11 @@ $("copy").onclick = async () => {
 try {
   const began = performance.now();
   const pose = await (await fetch(`config/pose.json${build}`)).json();
+  tests = await (await fetch(`tests.json${build}`)).json();
+  collector = await (await fetch(`collector.json${build}`)).json();
+  for (const [id, test] of Object.entries(tests)) $("test").add(new Option(test.label, id));
+  $("sending").hidden = !collector.url;
+  try { $("code").value = localStorage.getItem("code") ?? ""; } catch { /* private browsing */ }
   if (pose.landmark_space !== "world") throw new Error("this page supports only world landmarks");
   const [made] = await Promise.all([createLandmarker(pose.pose_model), ask({ type: "init" })]);
   target = (await ask({ type: "target", exercise: EXERCISE })).range;
