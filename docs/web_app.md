@@ -22,7 +22,7 @@ static page, so it can be hosted free on GitHub Pages. Approved 2026-12-26.
 | 2. Accuracy check against the PC version | not started |
 | 3. The real app screens | not started |
 | 4. Publish and test on several devices | not started |
-| 5. Friends' testing | page, collector and evaluator built (2026-12-26); Google Sheet not set up yet |
+| 5. Friends' testing | page, collector and evaluator built (2026-12-26); Google Sheet connected 2026-12-27, first real test still to come |
 
 ## Run it on this PC
 

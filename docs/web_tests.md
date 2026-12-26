@@ -31,6 +31,10 @@ can't influence them.
      every test.
 6. **Deploy > New deployment**, type **Web app**, Execute as **Me**, Who has access
    **Anyone**. Press Deploy and copy the **Web app URL**.
+   Check it in a private window: it must say `cvPhysio collector is running`.
+   If a sign-in page appears, tick **Project Settings > Show "appsscript.json"
+   manifest file in editor**, paste `collector/appsscript.json` over that file,
+   save, and make a new deployment.
 7. Put that URL in `web/collector.json`, then rebuild and publish the page.
 
 If `Code.gs` changes later: paste it again, then **Deploy > Manage deployments >
