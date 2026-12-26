@@ -7,9 +7,9 @@ let pyodide, processJson, positionJson;
 async function init() {
   pyodide = await loadPyodide();
   await pyodide.loadPackage("numpy");
-  const files = await (await fetch("files.json")).json();
+  const files = await (await fetch(`files.json${self.location.search}`)).json();
   await Promise.all(files.map(async (path) => {
-    const response = await fetch(path);
+    const response = await fetch(path + self.location.search);
     if (!response.ok) throw new Error(`${path}: HTTP ${response.status}`);
     const text = await response.text();
     pyodide.FS.mkdirTree(path.split("/").slice(0, -1).join("/") || ".");
