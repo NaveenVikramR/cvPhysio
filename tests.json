@@ -1,6 +1,6 @@
 {
   "normal": {"label": "1. Normal reps", "instruction": "Raise one straight arm to shoulder height, then lower it.", "reps": 5, "up_s": 1.5, "down_s": 1.5, "rest_s": 2, "expected": "pass"},
-  "slow": {"label": "2. Slow reps", "instruction": "Slowly raise one straight arm to shoulder height, then slowly lower it.", "reps": 5, "up_s": 3, "down_s": 3, "rest_s": 2, "expected": null},
+  "slow": {"label": "2. Slow reps", "instruction": "Raise one straight arm to shoulder height for a slow count of three, then lower it for three. Keep moving.", "reps": 5, "up_s": 3, "down_s": 3, "rest_s": 2, "count_aloud": true, "min_raise_s": 1.2, "expected": null},
   "low": {"label": "3. Too low", "instruction": "Raise one straight arm only until your hand is level with your lower chest.", "reps": 5, "up_s": 1.5, "down_s": 1.5, "rest_s": 2, "expected": "peak_angle"},
   "high": {"label": "4. Too high", "instruction": "Raise one straight arm until your hand is level with the top of your head.", "reps": 5, "up_s": 2, "down_s": 2, "rest_s": 2, "expected": "peak_angle"},
   "bent": {"label": "5. Bent elbow", "instruction": "Bend your elbow like the letter L, keep it bent, and raise that elbow to shoulder height.", "reps": 5, "up_s": 1.5, "down_s": 1.5, "rest_s": 2, "expected": "elbow_straight"}

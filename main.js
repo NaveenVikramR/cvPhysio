@@ -41,7 +41,7 @@ let recording = []; // every frame the engine got since its last start: replayin
 const teamKey = new URLSearchParams(location.hash.slice(1)).get("team");
 
 const build = new URL(import.meta.url).search; // "?v=<hash>", added by scripts/build_web.py
-const VERSION = `6 (${build.slice(3) || "unbuilt"})`;
+const VERSION = `7 (${build.slice(3) || "unbuilt"})`;
 $("version").textContent = `Version ${VERSION}`;
 const worker = new Worker(`worker.js${build}`, { type: "module" });
 let waiting = null;
@@ -224,8 +224,16 @@ function paceTest(result, t) {
   const last = run.cues.at(-1);
   if (last?.cue !== cue || last.rep !== rep) {
     run.cues.push({ t, cue, rep });
+    run.beat = 1;
     $("big").textContent = cue.toUpperCase();
     if (cue !== "rest") speak(cue);
+  } else if (test.count_aloud && cue !== "rest") { // "Up, two, three", so people keep moving slowly
+    const beat = Math.floor(within - (cue === "down" ? test.up_s : 0)) + 1;
+    if (beat !== run.beat) {
+      run.beat = beat;
+      $("big").textContent = beat;
+      speak(String(beat));
+    }
   }
   say(result.angle_deg == null ? result.message : `${test.instruction} (${rep} of ${test.reps})`);
 }
@@ -391,7 +399,7 @@ function payload() {
       points: run.recording.map(([, v]) => v && SENT_POINTS.flatMap((i) =>
         [v[i * 4], v[i * 4 + 1], v[i * 4 + 2]].map((x) => Math.round(x * 10000)).concat(Math.round(v[i * 4 + 3] * 100)))),
     },
-    live: { reps: run.reps.map((r) => ({ t: since(r.t), status: r.status, failed_rules: r.failed_rules, peak_deg: r.peak_deg })), discards: run.discards.length },
+    live: { reps: run.reps.map((r) => ({ t: since(r.t), status: r.status, failed_rules: r.failed_rules, advisory_failed: r.advisory_failed, peak_deg: r.peak_deg })), discards: run.discards.length },
   };
 }
 
