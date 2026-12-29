@@ -8,6 +8,8 @@
     "status": "provisional",
     "comment": "Was 150. Lowered to 135 based on the training-correct per-rep MIN elbow angle across all 100 UI-PRMD m07-correct reps (Kinect FK positions, via the same compute_elbow_angle()): min=138.0 deg -- 150 would have flagged 14/100 of UI-PRMD's own correct reps. 135 sits just under that observed floor. This is still Kinect-derived, not webcam-derived -- must be re-set from real webcam calibration clips (data/clips_manifest.csv, set=calibration) once enough exist."
   },
+  "advisory_rules": ["elbow_straight"],
+  "advisory_rules_comment": "elbow_straight is shown as a tip but does not count toward pass/fail: the webcam elbow angle reads 13-18 deg too bent and is too weak for a pass/fail rule (docs/landmark_fidelity.md, F2 step 5; pre-registration Amendment 1).",
   "max_trunk_lean_deg": {"value": 15, "status": "provisional"},
   "tempo_min_s": {"value": 1.0, "status": "provisional"},
   "tempo_max_s": {"value": 6.0, "status": "provisional"},

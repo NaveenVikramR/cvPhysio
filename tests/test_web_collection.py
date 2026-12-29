@@ -66,6 +66,20 @@ def test_verdict_is_compared_with_what_was_asked(name, peak):
     assert row["cues"] == {"missed": 0, "extra": 0}
 
 
+def test_quick_raises_are_flagged_in_the_slow_test():
+    quick = ev.score(make_test(test="slow"), {**SPECS["slow"], "min_raise_s": 1.6})
+    slow = ev.score(make_test(test="slow"), {**SPECS["slow"], "min_raise_s": 0.5})
+    assert quick["too_quick"] and not slow["too_quick"]
+    assert "NOT SLOW" in ev.report([quick], [], 0, {}, "t")
+    assert not ev.score(make_test(), SPECS["normal"])["too_quick"]
+
+
+def test_a_tip_counts_as_noticing_the_bent_elbow(monkeypatch):
+    rep = {"status": "pass", "failed_rules": [], "advisory_failed": ["elbow_straight"], "peak_deg": 90.0, "raise_s": 1.0, "mid": 2.0}
+    monkeypatch.setattr(ev, "replay", lambda t: [rep])
+    assert ev.score(make_test(test="bent"), SPECS["bent"])["as_asked"] == 1
+
+
 def test_wrong_movement_is_not_as_asked():
     row = ev.score(make_test(peak=88, test="low"), SPECS["low"])
     assert row["as_asked"] == 0

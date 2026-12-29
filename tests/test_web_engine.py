@@ -180,3 +180,19 @@ def test_build_version_follows_the_content(tmp_path):
     (tmp_path / "b" / "index.html").write_text('<script src="main.js"></script>', encoding="utf-8")
     (tmp_path / "b" / "engine.py").write_text("changed again", encoding="utf-8")
     assert build_web.stamp_version(tmp_path / "b") != first
+
+
+def test_bent_elbow_is_a_tip_not_a_fail():
+    from src import rules
+    from src.pipeline import apply_advisory_rules
+    config = rules.load_config("shoulder_abduction")
+    rep = {"angle_deg": [10.0, 50.0, 90.0, 50.0, 10.0] * 6, "elbow_angle_deg": [120.0] * 30, "trunk_lean_deg": [5.0] * 30, "valid_fraction": 1.0}
+    result = apply_advisory_rules(rules.score_rep(rep, config, 10.0), config)
+    assert result["status"] == "pass"
+    assert web_engine.spoken_result(result, config) == f"Good. Tip: {config['cues']['elbow_straight']}"
+
+
+def test_raise_time_tells_slow_from_quick_and_held():
+    t = [i / 10 for i in range(31)]
+    assert web_engine.raise_seconds([30 + 2 * i for i in range(31)], t) == pytest.approx(2.7)
+    assert web_engine.raise_seconds([30, 60, 90] + [90] * 28, t) == pytest.approx(0.2)

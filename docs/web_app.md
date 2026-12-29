@@ -22,7 +22,7 @@ static page, so it can be hosted free on GitHub Pages. Approved 2026-12-26.
 | 2. Accuracy check against the PC version | not started |
 | 3. The real app screens | not started |
 | 4. Publish and test on several devices | not started |
-| 5. Friends' testing | page, collector and evaluator built (2026-12-26); Google Sheet connected 2026-12-27, first real test still to come |
+| 5. Friends' testing | page, collector and evaluator built (2026-12-26); Google Sheet connected; first real test received 2026-12-27 |
 
 ## Run it on this PC
 
@@ -120,6 +120,19 @@ reps took 2.2-2.4 s, so the slow-rep test is **still to come**.
 - *Changed:* the likely cause of the old version is the phone's saved copy of
   `main.js`; a `?v=` on the page link refreshes only the page. The build now puts
   a version on every file, and the page and results show it.
+
+## First test sent through Google (2026-12-27)
+
+Test "slow reps", version 6, one development person: 5 done, 5 counted, all at
+their "Up" cues, 30.0 frames/s used of 45.6 delivered (so the 30/s pacing works).
+
+- **Not a real slow test.** The raises took under 1 second and were then held.
+  The original detector also gets 5. *Changed:* the voice now counts "Up, two,
+  three", and the report flags quick raises. The slow-rep fix is still
+  unconfirmed on a phone.
+- **3 of 5 reps failed on the elbow** (132-134 against a limit of 135), although
+  the project had decided the elbow is only advisory. The abduction config never
+  said so. *Changed:* it is now a tip, in both apps.
 
 ## Known problems
 

@@ -65,9 +65,9 @@ def test_derivation_and_held_out_subjects_disjoint(config):
 
 
 def test_abduction_config_untouched_by_this_feature():
-    # The pre-registration pins shoulder_abduction.json's blob id; this file
-    # must not have been regenerated or edited alongside the rotation config.
+    # Every change to shoulder_abduction.json is listed in the "Changes" table of
+    # docs/preregistered_own_clip_eval.md; update this blob id together with it.
     import subprocess
     blob = subprocess.run(["git", "hash-object", "config/exercises/shoulder_abduction.json"],
                           capture_output=True, text=True, check=True).stdout.strip()
-    assert blob == "79c406f505c73c2ea87671b3773ea81e99e16848"
+    assert blob == "90c8cba97cb773d117915c83efcac265fd531cd9"

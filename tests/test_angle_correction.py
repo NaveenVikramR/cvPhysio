@@ -69,7 +69,7 @@ def test_reference_mismatch_warning():
 @pytest.mark.parametrize("path,blob", [
     ("src/rules.py", "4e85c2b7"),
     ("config/pose.json", "c15ab25f"),
-    ("config/exercises/shoulder_abduction.json", "79c406f5"),
+    ("config/exercises/shoulder_abduction.json", "90c8cba9"),
     ("scripts/evaluate_own_clips.py", "4382f70f"),
 ])
 def test_pinned_files_untouched(path, blob):

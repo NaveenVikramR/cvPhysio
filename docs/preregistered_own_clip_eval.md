@@ -83,7 +83,7 @@ needs newly recorded eval clips, because these will have been seen.
 
 | Date | Change | Reason | Commit |
 |---|---|---|---|
-| | | | |
+| 2026-12-29, after the run | `shoulder_abduction.json`: `advisory_rules: ["elbow_straight"]` added, blob `90c8cba97cb773d117915c83efcac265fd531cd9`. No threshold changed. | The live apps still failed reps on the elbow, although Amendment 1 and F2 step 5 had found it too weak for pass/fail. The result below was already computed without the elbow and is not re-run. | the commit that adds this row |
 
 ## What a pass would and wouldn't show
 

@@ -50,7 +50,8 @@ def spoken_result(result: dict, config: dict) -> str:
     """One short cue per rep. The config's peak_angle cue only says to raise the
     arm, which is wrong for a rep that went too high, so that case is told apart."""
     if result["status"] == "pass":
-        return "Good."
+        tips = [config["cues"][rule] for rule in result["advisory_failed"]]
+        return " Tip: ".join(["Good.", *tips[:1]])
     if result["status"] == "insufficient_data":
         return config["cues"]["insufficient_data"]
     rule = result["failed_rules"][0]
@@ -60,6 +61,13 @@ def spoken_result(result: dict, config: dict) -> str:
             return "Too high. Stop at shoulder height."
         return "A little higher, to shoulder height."
     return config["cues"][rule]
+
+
+def raise_seconds(angles: list[float], frame_t: list[float]) -> float:
+    """From the rep's first frame until the arm is 90% of the way to its peak:
+    tells a slow raise from a quick one that was then held."""
+    nearly_up = angles[0] + 0.9 * (max(angles) - angles[0])
+    return frame_t[next(i for i, angle in enumerate(angles) if angle >= nearly_up)] - frame_t[0]
 
 
 class WebEngine:
@@ -105,6 +113,7 @@ class WebEngine:
         fps = live_rep_fps(payload, FALLBACK_FPS)
         result = apply_advisory_rules(rules.score_rep(rep, self.config, fps), self.config)
         return {"number": self.rep_count, "status": result["status"], "failed_rules": result["failed_rules"],
+                "advisory_failed": result["advisory_failed"], "raise_s": raise_seconds(rep["angle_deg"], rep["frame_t"]),
                 "message": message_for_rules_result(result), "say": spoken_result(result, self.config), "peak_deg": max(rep["angle_deg"]),
                 "duration_s": payload["duration_s"], "frames": len(rep["angle_deg"])}
 

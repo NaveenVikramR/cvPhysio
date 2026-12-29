@@ -19,6 +19,7 @@ import collections
 import importlib.util
 import json
 import re
+import statistics
 import subprocess
 import urllib.request
 from pathlib import Path
@@ -117,13 +118,16 @@ def score(test: dict, spec: dict) -> dict:
     elif expected == "pass":
         as_asked = sum(r["status"] == "pass" for r in judged)
     else:
-        as_asked = sum(expected in r["failed_rules"] for r in judged)
+        as_asked = sum(expected in r["failed_rules"] + r["advisory_failed"] for r in judged)  # a tip counts as noticed
     return {
         "id": test["id"], "participant": test["participant"], "test": test["test"], "version": test["version"],
         "browser": test["device"]["browser"], "fps": test["device"]["fps"],
         "done": test["actual_reps"], "counted": len(reps), "cues": match_cues(test, reps),
         "expected": expected, "judged": len(judged), "as_asked": as_asked,
         "failed_rules": collections.Counter(rule for r in judged for rule in r["failed_rules"]),
+        "tips": collections.Counter(rule for r in judged for rule in r["advisory_failed"]),
+        "too_quick": bool(reps) and statistics.median(r["raise_s"] for r in reps) < spec.get("min_raise_s", 0),
+        "raise_s": [round(r["raise_s"], 1) for r in reps],
         "peaks": [round(r["peak_deg"]) for r in reps],
         "live_counted": len(test["live"]["reps"]),
     }
@@ -178,10 +182,11 @@ def report(rows: list[dict], left_out: list[dict], held_out: int, before: dict, 
         for label, key in groups:
             out += [summary_row(f"{label}: {name}", [r for r in rows if key(r) == name]) for name in sorted({key(r) for r in rows})]
         wrong = [r for r in rows if r["counted"] != r["done"] or (r["as_asked"] is not None and r["as_asked"] < r["judged"])
-                 or r["judged"] < r["counted"]]
+                 or r["judged"] < r["counted"] or r["too_quick"]]
         out += ["", "## Tests to look at", ""]
         out += [f"- {r['participant']} {r['test']} ({r['id'][:8]}): did {r['done']}, counted {r['counted']}, peaks {r['peaks']}, "
-                f"expected {r['expected'] or 'any verdict'}, failed rules {dict(r['failed_rules']) or 'none'}"
+                f"expected {r['expected'] or 'any verdict'}, failed rules {dict(r['failed_rules']) or 'none'}, tips {dict(r['tips']) or 'none'}"
+                + (f", NOT SLOW: raises took {r['raise_s']} s, so this says nothing about slow reps" if r["too_quick"] else "")
                 + (f", {r['counted'] - r['judged']} not judged (poor visibility)" if r["judged"] < r["counted"] else "")
                 for r in wrong] or ["None."]
         differs = [r for r in rows if r["live_counted"] != r["counted"]]

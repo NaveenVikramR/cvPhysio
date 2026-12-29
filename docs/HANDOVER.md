@@ -174,8 +174,8 @@ pose_estimation.py --> feature_extraction.py --> rules.py / classifier.py --> fe
   MOVING` inside). New in this branch: `apply_advisory_rules()` -- an
   opt-in (`advisory_rules` config list, absent by default) mechanism so
   a rule can still report in feedback/chips/logs without affecting
-  pass/fail. **Currently inert**: no shipped config sets the key, and it
-  is deliberately decoupled from the pre-registered eval (which demotes
+  pass/fail. Both live configs set it for `elbow_straight` (abduction since
+  2026-12-29). It is deliberately decoupled from the pre-registered eval (which demotes
   `elbow_straight` in the *interpretation* layer,
   `compute_primary_outcomes.py`, not via this config option) -- see
   `docs/config_schema.md`'s `advisory_rules` row.

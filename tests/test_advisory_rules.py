@@ -1,5 +1,5 @@
 """The advisory_rules config option, on synthetic reps. The default must keep
-today's verdict exactly, and no shipped config may turn it on."""
+score_rep()'s verdict exactly."""
 
 import csv
 import json
@@ -14,7 +14,7 @@ from src.pipeline import apply_advisory_rules
 from src.tracking import RepRecord, SessionTracker
 
 FPS = 10.0
-BASE_CONFIG = rules_module.load_config("shoulder_abduction")
+BASE_CONFIG = {k: v for k, v in rules_module.load_config("shoulder_abduction").items() if k != "advisory_rules"}
 ADVISORY_CONFIG = {**BASE_CONFIG, "advisory_rules": ["elbow_straight"]}
 GOOD_ANGLE = [10.0, 50.0, 90.0, 50.0, 10.0] * 6  # peak 90, 3.0 s at 10 fps
 
@@ -44,18 +44,16 @@ def test_without_the_key_the_verdict_is_exactly_score_reps(rep):
     assert result["advisory_failed"] == []
 
 
-# Configs allowed to set advisory_rules. shoulder_rotation.json does so on
-# purpose (see scripts/build_rotation_config.py); no abduction config may,
-# because the pre-registered eval demotes elbow_straight in
-# compute_primary_outcomes.py, not through this option.
-ADVISORY_ALLOWED = {"shoulder_rotation.json"}
+# Both live exercises treat the elbow as a tip. No other config may turn it on
+# silently (the abduction one was changed after the pre-registered eval, see that
+# document's "Changes" table).
+ADVISORY_ALLOWED = {"shoulder_abduction.json", "shoulder_rotation.json"}
 
 
-def test_no_shipped_abduction_config_turns_it_on():
+def test_only_the_elbow_is_advisory_and_only_in_the_live_configs():
     for path in Path("config/exercises").rglob("*.json"):
-        if path.name in ADVISORY_ALLOWED:
-            continue
-        assert "advisory_rules" not in json.loads(path.read_text()), path
+        expected = ["elbow_straight"] if path.name in ADVISORY_ALLOWED else None
+        assert json.loads(path.read_text(encoding="utf-8")).get("advisory_rules") == expected, path
 
 
 # --- the verdict --------------------------------------------------------------

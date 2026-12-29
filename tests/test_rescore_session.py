@@ -134,7 +134,7 @@ def files_snapshot(directory):
 def test_main_reports_each_statistic_and_writes_nothing(tmp_path, capsys):
     glitch = [170.0] * len(ANGLE)
     glitch[1] = 100.0
-    path = save_session(tmp_path, [make_rep(), make_rep(glitch)], statuses=["pass", "fail"])
+    path = save_session(tmp_path, [make_rep(), make_rep(glitch)], statuses=["pass", "pass"])  # the app only gives a tip for the elbow
     before = files_snapshot(tmp_path)
     assert rs.main([str(path)]) == 0
     assert files_snapshot(tmp_path) == before

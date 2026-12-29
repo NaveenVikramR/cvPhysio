@@ -68,6 +68,10 @@ test, person, device and speed.
   tester confirms the number, so a missed and a false rep can't cancel out.
 - **Verdicts:** weaker. A test asks for "too low", but nobody checks that it was.
 - **Angles:** not at all. A phone gives no true angle to compare with.
+- **Bent elbow:** the app gives a tip, not a fail, so this test shows how often
+  the tip appears. The camera reads elbows 13-18 degrees too bent.
+- **Slow reps:** a quick raise that is then held doesn't test them. The report
+  marks such tests "NOT SLOW".
 - The voice sets the pace, so these reps are more regular than free exercise.
 
 ## Delete someone's data

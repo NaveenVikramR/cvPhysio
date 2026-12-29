@@ -72,10 +72,17 @@ def status_mismatches(traces: list[dict], csv_rows: list[dict], config: dict, re
     """Rep numbers where re-scoring with the config's own statistic disagrees
     with the status logged live, e.g. because the thresholds have since changed."""
     live_statistic = rules_module.elbow_statistic(config)
+
+    def live_status(trace: dict) -> str:
+        """As the app decides it: advisory rules don't count."""
+        result = rescore_rep(trace, config, live_statistic, reference)
+        if result["status"] == "insufficient_data":
+            return result["status"]
+        return "fail" if set(result["failed_rules"]) - set(config.get("advisory_rules", [])) else "pass"
+
     return [
         trace["rep"] for trace in traces
-        if trace["rep"] <= len(csv_rows)
-        and rescore_rep(trace, config, live_statistic, reference)["status"] != csv_rows[trace["rep"] - 1]["status"]
+        if trace["rep"] <= len(csv_rows) and live_status(trace) != csv_rows[trace["rep"] - 1]["status"]
     ]
 
 
